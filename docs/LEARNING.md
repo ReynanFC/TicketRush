@@ -113,6 +113,10 @@ Sessão de 2026-11-10:
 - **Módulo `inventory/` separado** (ADR 0003, issue #11). Referência ao lote só por `lotId`; o `LotStock` guarda a própria cópia (`total`, `available`). Sem imports entre os domínios.
 - **O estoque nasce no `publish()`**: antes nada está à venda, depois os lotes estão congelados (`ensureDraft`).
 - **Comunicação por evento de integração do Spring**, via porta de saída no catalog (o core não conhece o Spring). Listener `@EventListener` síncrono, na mesma transação. O #18 (transação no use case) virou pré-requisito.
+- **Lock pessimista** (ADR 0004, #16): `SELECT ... FOR UPDATE` em `findByLotIdForReservation`, timeout de 3 s, `Propagation.MANDATORY`. A porta fala da intenção, não do lock. Otimista fica para edição de eventos; `UPDATE` condicional é o próximo passo se a fila virar gargalo. Sem a porta `StockGuard` por enquanto.
+- **Transação do caso de uso via decorator** (`TransactionalReserveTicketsUseCase` + `TransactionTemplate`), em `config/`: o service continua sem Spring.
+- **Vários lotes por pedido** (ADR 0005, #21): setores do mesmo evento, cada setor uma vez (quantidade somada), no máximo 4 ingressos. "Mesmo evento" e o limite de 4 são regras do `Order` (passo 4); o `LotStock` não tem `eventId`. Reserva tudo ou nada, em duas fases, com locks em ordem de `lotId`.
+- **`UNIQUE (order_id, lot_id)`** como última camada; o back recusa `lotId` repetido antes (no `init` do command).
 
 ## Conceitos vistos nesta etapa
 
@@ -124,3 +128,21 @@ Sessão de 2026-11-12:
 - **Evento de integração × domínio:** o contrato entre módulos leva só dados simples; nunca as classes do domínio.
 - `@EventListener` (síncrono, mesma transação, falha = rollback de tudo) × `@TransactionalEventListener` (`AFTER_COMMIT`: falha deixa inconsistência; sem transação ativa o listener nem é chamado).
 - **Por que a mensageria só no passo 5:** no monólito, uma transação já garante tudo ou nada. RabbitMQ entra quando essa garantia some (outbox no passo 5, saga no passo 6). A porta criada agora troca só de adapter.
+
+Sessão de 2026-11-18:
+- **Lost update na prática:** o teste de concorrência falhou primeiro (50 de 50 reservas passaram com 10 ingressos). Em `READ COMMITTED`, cada transação grava um valor válido sozinho, então o `CHECK (available >= 0)` nunca dispara.
+- **`SELECT ... FOR UPDATE`:** o lock vale até o fim da transação; quem chega depois espera e lê o valor já atualizado.
+- **`Propagation.MANDATORY`:** exige uma transação aberta. Sem ela, o lock sumiria no fim do próprio `find`.
+- **Lock timeout** (`jakarta.persistence.lock.timeout`): melhor recusar com erro do que esperar para sempre. Cada comprador na fila segura uma conexão do pool, e virtual thread não resolve isso.
+- **Teste de concorrência:** `CountDownLatch` para soltar todos ao mesmo tempo, sem transação de teste (cada thread abre a sua, como uma requisição real).
+
+Sessão de 2026-11-29:
+- **`@Transactional` do repositório × do caso de uso:** com `REQUIRED`, cada método abre a própria transação se não houver uma. O caso de uso precisa de várias operações juntas (lock + update + insert), então quem define o tamanho da transação é ele.
+- **`TransactionTemplate`:** transação programática (`execute { }` = BEGIN, bloco, COMMIT ou ROLLBACK). Bean criado pelo Spring Boot e ligado ao mesmo `PlatformTransactionManager` dos repositórios, por isso o `REQUIRED` deles entra na transação aberta. Mais explícito que o proxy do `@Transactional`.
+- **Decorator:** implementa a mesma interface, embrulha o objeto real e acrescenta um comportamento (aqui, a transação).
+- **Bounded context × SRP:** o mesmo raciocínio em escalas diferentes. Uma classe/modelo responde a um único ator (`Lot` ao organizador, `LotStock` aos compradores).
+- **Deadlock:** ciclo de espera entre transações que travam as mesmas linhas em ordens diferentes. Prevenção: travar sempre na mesma ordem. Retry é remédio, não prevenção.
+- **Duas fases (reservar em memória, salvar depois):** o service fica correto mesmo sem depender da transação (fakes não têm rollback).
+- **Defesa em profundidade:** o back valida primeiro (falha cedo, erro claro, log com contexto) e a constraint do banco protege o que escapar. Ex.: lote repetido no mesmo pedido causaria lost update dentro da própria transação; o `UNIQUE (order_id, lot_id)` barra.
+- **Dono da regra:** cada regra fica no módulo que ela descreve, mesmo que isso deixe uma pendência até o passo 4.
+- Kotlin: `distinctBy`, desestruturação de `Pair` em lambda (`{ (_, reservation) -> }`), `sortedBy`.
