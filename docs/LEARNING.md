@@ -1,24 +1,11 @@
-# Progresso — onde paramos
+# Caderno de estudo
 
-> Atualizado em 2026-11-10. Branch: `feat/catalog`. Roadmap: **passo 2 — Catálogo em estilo hexagonal**.
+> O que fazer está nas **issues** do GitHub, agrupadas por milestone (um por passo do roadmap):
+> `gh issue list --milestone "Passo 3 — Reserva"`. Pontos de atenção têm a label `tech-debt`.
+>
+> Este arquivo guarda o que não "fecha": estrutura, decisões tomadas e conceitos aprendidos. Decisões grandes viram ADR em `docs/adr/`.
 
-```
-Passo 2 – Catálogo
- ✅ Domínio (Event, Sector, Lot)
- ✅ Porta de saída (EventRepository) + 4 casos de uso
- ✅ Adapter de persistência (JPA + Testcontainers)
- ✅ Ligação no Spring (@Configuration)
- ✅ Adapter web (controller, DTOs, mapper, exception handler, Swagger)
- ✅ Logs nos services (SLF4J)
- ✅ Testes do adapter web (@WebMvcTest)
- ✅ Virtual threads + Java 25 (ADR 0002, PR #2 → develop)
- ✅ Branch develop + pipeline só de testes (tests.yml)
- ✅ ADR 0001 (hexagonal no catálogo)
- ⬜ PR #3 feat/catalog → develop   ← começar por aqui
- ⬜ develop → main (fecha o passo 2)
-```
-
-87 testes verdes (`./gradlew test`). PR #3 aberto contra a `develop`.
+# Passo 2 — Catálogo
 
 ## Feito
 
@@ -92,26 +79,8 @@ Testes: `domain/model/` (domínio), `application/service/` (casos de uso com fak
 - Logs: `DEBUG` na entrada do service, `INFO` depois do `save`; recusas logadas uma vez no handler (`WARN`), não com try/catch nos services. SLF4J no core é aceito (fachada, não framework).
 - Testes do controller mockam os use cases e forçam as exceções com `willThrow`: testam só a tradução para HTTP. A regra em si é testada no domínio (ex.: overlap no `SectorTest`); o fluxo ponta a ponta fica para um teste de integração.
 - **Virtual threads, não coroutines** (ADR 0002): JDBC é bloqueante, então `suspend` não traria ganho. Java 25 para evitar *pinning* em `synchronized`. Pool do Hikari fica em 10 até medir no passo 3.
+- **Lote termina antes do início do evento** (decidido em 2026-11-11, issue #10): `lot.endsAt < event.startsAt`, igualdade recusada. A conta fica no `Event.addLot` (só ele conhece o `startsAt`), lançando `LotEndsTooLateException` (422). Não vira `CHECK` no banco (envolve duas tabelas).
 - **Fluxo de branches:** `feat/...` / `chore/...` → PR para a `develop` (pipeline só de testes) → `main` só quando o passo estiver pronto.
-
-## Próximos passos
-
-1. **PR #3** `feat/catalog` -> `develop` com o check `Test` verde e merge.
-2. **`develop` -> `main`** para fechar o passo 2 (o `ci.yml` roda o build completo).
-3. **Passo 3:** reserva com estoque e teste de concorrência. Começar pelos pontos de atenção abaixo (transação do use case, `@Version`).
-
-## Pontos de atenção para depois
-
-- **Transação do caso de uso:** cada service faz `findById` e `save` em transações separadas (cada método do adapter tem a sua). Dois usuários editando o mesmo evento ao mesmo tempo podem sobrescrever um ao outro. Resolver no passo 3 (concorrência): `@Transactional` no use case e/ou versionamento otimista (`@Version`).
-- **ID atribuído + Spring Data:** `save` faz `SELECT` antes do `INSERT` (merge). Otimizável com `Persistable` se virar problema.
-- **Handler global:** `CatalogExceptionHandler` vale para todos os controllers. Quando surgirem outros módulos, mover validação/JSON/500 para um handler compartilhado.
-- **`TicketRushApplicationTests`** grava no banco e não limpa. Ok por enquanto (ids novos a cada execução).
-- **Fake guarda a mesma instância:** testes de service podem passar sem `save`; quem pega isso é o teste de persistência / ponta a ponta.
-
-## Perguntas em aberto
-
-1. Faz sentido aceitar um lote cuja venda termina **depois** do `startsAt` do evento? Se não, a regra fica no `Event` ou no `Sector`?
-2. "Pista" e "pista" devem ser considerados o mesmo nome de setor?
 
 ## Conceitos vistos nesta etapa
 
@@ -136,3 +105,44 @@ Sessão de 2026-11-10:
 - Cada camada de teste responde uma pergunta: domínio (regra), service (orquestração), controller (tradução HTTP), integração (tudo junto).
 - Virtual threads × coroutines, *pinning*, pool de conexões (HikariCP) e por que pool maior não é mais rápido.
 - Concorrência: coroutines/threads **geram** concorrência (testes); o banco (locks, update condicional) **protege** a regra.
+
+# Passo 3 — Reserva
+
+### Decisões tomadas
+
+- **Módulo `inventory/` separado** (ADR 0003, issue #11). Referência ao lote só por `lotId`; o `LotStock` guarda a própria cópia (`total`, `available`). Sem imports entre os domínios.
+- **O estoque nasce no `publish()`**: antes nada está à venda, depois os lotes estão congelados (`ensureDraft`).
+- **Comunicação por evento de integração do Spring**, via porta de saída no catalog (o core não conhece o Spring). Listener `@EventListener` síncrono, na mesma transação. O #18 (transação no use case) virou pré-requisito.
+- **Lock pessimista** (ADR 0004, #16): `SELECT ... FOR UPDATE` em `findByLotIdForReservation`, timeout de 3 s, `Propagation.MANDATORY`. A porta fala da intenção, não do lock. Otimista fica para edição de eventos; `UPDATE` condicional é o próximo passo se a fila virar gargalo. Sem a porta `StockGuard` por enquanto.
+- **Transação do caso de uso via decorator** (`TransactionalReserveTicketsUseCase` + `TransactionTemplate`), em `config/`: o service continua sem Spring.
+- **Vários lotes por pedido** (ADR 0005, #21): setores do mesmo evento, cada setor uma vez (quantidade somada), no máximo 4 ingressos. "Mesmo evento" e o limite de 4 são regras do `Order` (passo 4); o `LotStock` não tem `eventId`. Reserva tudo ou nada, em duas fases, com locks em ordem de `lotId`.
+- **`UNIQUE (order_id, lot_id)`** como última camada; o back recusa `lotId` repetido antes (no `init` do command).
+
+## Conceitos vistos nesta etapa
+
+Sessão de 2026-11-12:
+- **Bounded context:** o mesmo assunto ("lote") com modelos diferentes por contexto. Catálogo = vitrine (o que está à venda); inventory = contador disputado (quantos restam).
+- **Tamanho do aggregate:** o menor conjunto que precisa ficar consistente junto. Estoque dentro do `Event` = lock no evento inteiro (um caixa para o estádio todo).
+- **Lost update:** dois leem o mesmo valor, os dois checam, os dois gravam; o segundo apaga o primeiro sem perceber. "Checar e decrementar" precisa ser uma operação atômica.
+- Estratégias contra lost update (comparação no #16): UPDATE condicional (`WHERE available >= qty` + linhas afetadas), lock otimista (`@Version`), lock pessimista (`SELECT ... FOR UPDATE`).
+- **Evento de integração × domínio:** o contrato entre módulos leva só dados simples; nunca as classes do domínio.
+- `@EventListener` (síncrono, mesma transação, falha = rollback de tudo) × `@TransactionalEventListener` (`AFTER_COMMIT`: falha deixa inconsistência; sem transação ativa o listener nem é chamado).
+- **Por que a mensageria só no passo 5:** no monólito, uma transação já garante tudo ou nada. RabbitMQ entra quando essa garantia some (outbox no passo 5, saga no passo 6). A porta criada agora troca só de adapter.
+
+Sessão de 2026-11-18:
+- **Lost update na prática:** o teste de concorrência falhou primeiro (50 de 50 reservas passaram com 10 ingressos). Em `READ COMMITTED`, cada transação grava um valor válido sozinho, então o `CHECK (available >= 0)` nunca dispara.
+- **`SELECT ... FOR UPDATE`:** o lock vale até o fim da transação; quem chega depois espera e lê o valor já atualizado.
+- **`Propagation.MANDATORY`:** exige uma transação aberta. Sem ela, o lock sumiria no fim do próprio `find`.
+- **Lock timeout** (`jakarta.persistence.lock.timeout`): melhor recusar com erro do que esperar para sempre. Cada comprador na fila segura uma conexão do pool, e virtual thread não resolve isso.
+- **Teste de concorrência:** `CountDownLatch` para soltar todos ao mesmo tempo, sem transação de teste (cada thread abre a sua, como uma requisição real).
+
+Sessão de 2026-11-29:
+- **`@Transactional` do repositório × do caso de uso:** com `REQUIRED`, cada método abre a própria transação se não houver uma. O caso de uso precisa de várias operações juntas (lock + update + insert), então quem define o tamanho da transação é ele.
+- **`TransactionTemplate`:** transação programática (`execute { }` = BEGIN, bloco, COMMIT ou ROLLBACK). Bean criado pelo Spring Boot e ligado ao mesmo `PlatformTransactionManager` dos repositórios, por isso o `REQUIRED` deles entra na transação aberta. Mais explícito que o proxy do `@Transactional`.
+- **Decorator:** implementa a mesma interface, embrulha o objeto real e acrescenta um comportamento (aqui, a transação).
+- **Bounded context × SRP:** o mesmo raciocínio em escalas diferentes. Uma classe/modelo responde a um único ator (`Lot` ao organizador, `LotStock` aos compradores).
+- **Deadlock:** ciclo de espera entre transações que travam as mesmas linhas em ordens diferentes. Prevenção: travar sempre na mesma ordem. Retry é remédio, não prevenção.
+- **Duas fases (reservar em memória, salvar depois):** o service fica correto mesmo sem depender da transação (fakes não têm rollback).
+- **Defesa em profundidade:** o back valida primeiro (falha cedo, erro claro, log com contexto) e a constraint do banco protege o que escapar. Ex.: lote repetido no mesmo pedido causaria lost update dentro da própria transação; o `UNIQUE (order_id, lot_id)` barra.
+- **Dono da regra:** cada regra fica no módulo que ela descreve, mesmo que isso deixe uma pendência até o passo 4.
+- Kotlin: `distinctBy`, desestruturação de `Pair` em lambda (`{ (_, reservation) -> }`), `sortedBy`.

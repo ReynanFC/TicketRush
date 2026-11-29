@@ -772,6 +772,12 @@ classDiagram
 
 Padrões visíveis: **State** (`OrderState` + `Transition`), **Chain of Responsibility** (`PurchaseValidator`), **Command** (`SagaAction`), **Ports & Adapters** (DIP).
 
+Regras do pedido ([ADR 0005](adr/0005-multi-lot-reservation.md)), conferidas pelo `Order`, não pelo inventory:
+
+- todos os itens são do **mesmo evento**;
+- cada **setor aparece uma vez**, com a quantidade somada (e cada setor só tem um lote à venda por vez);
+- no máximo **4 ingressos no total** (soma das quantidades). Por isso, no máximo 4 itens.
+
 ### 7.3 inventory-service
 
 ```mermaid
@@ -1172,7 +1178,6 @@ erDiagram
     lot_stock {
         uuid lot_id PK
         uuid sector_id
-        uuid event_id
         int total
         int available
         int half_price_total
@@ -1181,7 +1186,7 @@ erDiagram
     }
     reservations {
         uuid id PK
-        uuid order_id UK
+        uuid order_id
         uuid lot_id FK
         int quantity
         varchar ticket_type
@@ -1190,6 +1195,8 @@ erDiagram
         timestamptz created_at
     }
 ```
+
+`lot_stock` não tem `event_id`: "mesmo evento" é regra do pedido, não do estoque ([ADR 0005](adr/0005-multi-lot-reservation.md)). `reservations` tem constraint única em `(order_id, lot_id)`: um pedido tem uma reserva por lote, e um pedido repetido não segura estoque duas vezes.
 
 ### 8.3 payment_db
 
