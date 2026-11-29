@@ -10,14 +10,19 @@ class InMemoryLotStockRepository : LotStockRepository {
 
     private val stocks = mutableMapOf<UUID, LotStock>()
 
+    // Test-only, not part of the port: the lots asked for a lock, in call order.
+    val lockedLotIds = mutableListOf<UUID>()
+
     override fun save(stock: LotStock) {
         stocks[stock.lotId] = stock.copy()
     }
 
     override fun findByLotId(lotId: UUID): LotStock? = stocks[lotId]?.copy()
 
-    override fun findByLotIdForReservation(lotId: UUID): LotStock? = stocks[lotId]?.copy()
-
+    override fun findByLotIdForReservation(lotId: UUID): LotStock? {
+        lockedLotIds += lotId
+        return stocks[lotId]?.copy()
+    }
 
     private fun LotStock.copy() = LotStock.restore(lotId, sectorId, total, available)
 }

@@ -19,27 +19,34 @@ class ReserveTicketsService(
     private val clock: Clock,
 ) : ReserveTicketsUseCase {
 
-    override fun reserve(command: ReserveTicketsCommand): Reservation {
-        log.debug(
-            "Reserving tickets: orderId={}, lotId={}, quantity={}",
-            command.orderId, command.lotId, command.quantity,
-        )
-
-        val stock = lotStockRepository.findByLotIdForReservation(command.lotId)
-            ?: throw LotStockNotFoundException(command.lotId)
+    override fun reserve(command: ReserveTicketsCommand): List<Reservation> {
+        log.debug("Reserving tickets: orderId={}, items={}", command.orderId, command.items)
 
         val expiresAt = Instant.now(clock).plus(RESERVATION_TTL)
-        val reservation = stock.reserve(command.orderId, command.quantity, expiresAt)
 
-        lotStockRepository.save(stock)
-        reservationRepository.save(reservation)
-        log.info(
-            "Tickets reserved: reservationId={}, orderId={}, lotId={}, quantity={}, available={}, expiresAt={}",
-            reservation.id, reservation.orderId, reservation.lotId, reservation.quantity, stock.available,
-            reservation.expiresAt,
-        )
+        // Two phases: lock and reserve every lot in memory first, save only when all of them succeeded.
+        // Locks are taken in lotId order, so two orders with the same lots never wait on each other (deadlock).
+        val reserved = command.items
+            .sortedBy { it.lotId }
+            .map { item ->
+                val lotStock = lotStockRepository.findByLotIdForReservation(item.lotId)
+                    ?: throw LotStockNotFoundException(item.lotId)
 
-        return reservation
+                val reservation = lotStock.reserve(command.orderId, item.quantity, expiresAt)
+                lotStock to reservation
+            }
+
+        reserved.forEach { (lotStock, reservation) ->
+            lotStockRepository.save(lotStock)
+            reservationRepository.save(reservation)
+            log.info(
+                "Tickets reserved: reservationId={}, orderId={}, lotId={}, quantity={}, available={}, expiresAt={}",
+                reservation.id, reservation.orderId, reservation.lotId, reservation.quantity, lotStock.available,
+                reservation.expiresAt,
+            )
+        }
+
+        return reserved.map { (_, reservation) -> reservation }
     }
 
     companion object {

@@ -21,8 +21,9 @@ CREATE TABLE reservations (
     expires_at TIMESTAMPTZ NOT NULL,
     CONSTRAINT reservations_quantity_check CHECK (quantity > 0),
     CONSTRAINT reservations_status_check   CHECK (status IN ('PENDING', 'CONFIRMED', 'EXPIRED', 'RELEASED')),
-    -- One reservation per order: a repeated reserve request for the same order cannot hold stock twice.
-    CONSTRAINT reservations_order_unique   UNIQUE (order_id)
+    -- One reservation per lot of an order: a repeated request, or the same lot twice in one order,
+    -- cannot hold stock twice (the failed INSERT rolls back the whole reservation).
+    CONSTRAINT reservations_order_lot_unique UNIQUE (order_id, lot_id)
 );
 
 -- Postgres does not index foreign keys on its own.

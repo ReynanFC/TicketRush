@@ -10,10 +10,16 @@ object ReserveTicketsCommandFixtures {
 
     fun aReserveTicketsCommand(
         orderId: UUID = ORDER_ID,
-        lotId: UUID = LOT_ID,
-        quantity: Int = 2,
+        items: List<ReserveTicketsCommand.Item> = listOf(anItem()),
     ) = ReserveTicketsCommand(
         orderId = orderId,
+        items = items,
+    )
+
+    fun anItem(
+        lotId: UUID = LOT_ID,
+        quantity: Int = 2,
+    ) = ReserveTicketsCommand.Item(
         lotId = lotId,
         quantity = quantity,
     )

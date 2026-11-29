@@ -5,5 +5,6 @@ import com.reynanfc.ticketrush.inventory.domain.model.Reservation
 
 interface ReserveTicketsUseCase {
 
-    fun reserve(command: ReserveTicketsCommand): Reservation
+    // One reservation per item of the command.
+    fun reserve(command: ReserveTicketsCommand): List<Reservation>
 }

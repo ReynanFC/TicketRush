@@ -5,6 +5,8 @@ import com.reynanfc.ticketrush.inventory.adapter.out.persistence.repository.Spri
 import com.reynanfc.ticketrush.inventory.adapter.out.persistence.repository.SpringDataReservationRepository
 import com.reynanfc.ticketrush.inventory.domain.enums.ReservationStatus
 import com.reynanfc.ticketrush.inventory.fixtures.LotStockFixtures.LOT_ID
+import com.reynanfc.ticketrush.inventory.fixtures.LotStockFixtures.OTHER_LOT_ID
+import com.reynanfc.ticketrush.inventory.fixtures.LotStockFixtures.OTHER_SECTOR_ID
 import com.reynanfc.ticketrush.inventory.fixtures.LotStockFixtures.SECTOR_ID
 import com.reynanfc.ticketrush.inventory.fixtures.LotStockFixtures.aLotStock
 import com.reynanfc.ticketrush.inventory.fixtures.ReservationFixtures.EXPIRES_AT
@@ -121,13 +123,24 @@ class JpaInventoryRepositoryTest {
         }
 
         @Test
-        fun `should reject a second reservation for the same order`() {
+        fun `should reject a second reservation for the same order and lot`() {
             lotStockRepository.save(aLotStock())
-            reservationRepository.save(aReservation(orderId = ORDER_ID))
+            reservationRepository.save(aReservation(orderId = ORDER_ID, lotId = LOT_ID))
 
             assertFailsWith<DataIntegrityViolationException> {
-                reservationRepository.save(aReservation(orderId = ORDER_ID))
+                reservationRepository.save(aReservation(orderId = ORDER_ID, lotId = LOT_ID))
             }
+        }
+
+        @Test
+        fun `should accept reservations of the same order in different lots`() {
+            lotStockRepository.save(aLotStock(lotId = LOT_ID))
+            lotStockRepository.save(aLotStock(lotId = OTHER_LOT_ID, sectorId = OTHER_SECTOR_ID))
+
+            reservationRepository.save(aReservation(orderId = ORDER_ID, lotId = LOT_ID))
+            reservationRepository.save(aReservation(orderId = ORDER_ID, lotId = OTHER_LOT_ID))
+
+            assertEquals(2, springDataReservationRepository.count())
         }
     }
 }
