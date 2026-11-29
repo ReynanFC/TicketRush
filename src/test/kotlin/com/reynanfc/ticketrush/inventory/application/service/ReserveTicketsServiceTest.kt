@@ -119,6 +119,22 @@ class ReserveTicketsServiceTest {
     }
 
     @Test
+    fun `should reject an order with the same lot twice`() {
+        lotStockRepository.save(aLotStock(total = 100))
+
+        assertFailsWith<IllegalArgumentException> {
+            service.reserve(
+                aReserveTicketsCommand(items = listOf(anItem(lotId = LOT_ID), anItem(lotId = LOT_ID))),
+            )
+        }
+
+        assertEquals(100, assertNotNull(lotStockRepository.findByLotId(LOT_ID)).available)
+        assertEquals(0, reservationRepository.count())
+        // Rejected before any lock is taken.
+        assertTrue(lotStockRepository.lockedLotIds.isEmpty())
+    }
+
+    @Test
     fun `should save nothing when one of the lots has no stock`() {
         lotStockRepository.save(aLotStock(lotId = LOT_ID, total = 100))
         val missingLotId = UUID.fromString("00000000-0000-0000-0000-00000000a999")

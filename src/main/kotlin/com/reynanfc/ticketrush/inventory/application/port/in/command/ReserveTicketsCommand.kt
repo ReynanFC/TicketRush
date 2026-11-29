@@ -9,6 +9,7 @@ data class ReserveTicketsCommand(
 ) {
     init {
         require(items.isNotEmpty()) { "Items must not be empty" }
+        require(items.distinctBy { it.lotId }.size == items.size) { "Duplicate lotId is not allowed in reservation items" }
     }
 
     data class Item(
