@@ -2,6 +2,8 @@
 
 Diagramas em Mermaid (o GitHub renderiza direto). Ordem de leitura: do mais geral (arquitetura) para o mais específico (classes e tabelas de cada serviço).
 
+Este documento é o **destino final** (microsserviços). As partes já implementadas no monólito usam os nomes do código (status em inglês, como `DRAFT` e `PENDING`); as que ainda não existem mantêm os nomes do rascunho original.
+
 ## Sumário
 
 1. [Casos de uso](#1-casos-de-uso)
@@ -96,7 +98,10 @@ flowchart TB
         db_pay[("payment_db")]
         db_tkt[("ticket_db")]
         db_not[("notification_db")]
-        redis[("Redis<br/>opcional")]
+    end
+
+    subgraph experiment["Experimento futuro (opcional)"]
+        redis[("Redis")]
     end
 
     subgraph external["Externos (simulados)"]
@@ -136,6 +141,7 @@ flowchart TB
 - Nenhum serviço acessa o banco de outro.
 - O inventory não é exposto ao front: só recebe comandos pela fila.
 - O notification só consome. Se ele cair, ninguém mais é afetado.
+- O Redis não faz parte do sistema: o estoque é protegido pelo lock pessimista no Postgres ([ADR 0004](adr/0004-pessimistic-lock-for-stock.md)). Ele fica como experimento futuro: um contador por lote com `DECRBY` atômico, comparado ao `FOR UPDATE` num teste de carga. Se valer a pena, a troca vira um ADR, já que traz duas fontes de verdade para o estoque (Redis e Postgres) e exige reconstruir o contador se o Redis cair.
 
 ---
 
@@ -178,7 +184,7 @@ flowchart LR
 
     X_invcmd -->|"reserve · confirm · release"| Q_invcmd --> C_inv
     X_invcmd -->|"expire-check"| Q_exp --> C_inv
-    X_cat -->|"catalog.lot-published"| Q_invcat --> C_inv
+    X_cat -->|"catalog.event-published"| Q_invcat --> C_inv
     X_delay -->|"wait"| Q_wait
     Q_wait -.->|"TTL expira → DLX<br/>rk = expire-check"| X_invcmd
 
@@ -234,7 +240,7 @@ flowchart LR
     ticket["ticket"]
     notification["notification"]
 
-    catalog -- "lot-published" --> inventory
+    catalog -- "event-published" --> inventory
     order == "reserve / confirm / release" ==> inventory
     order == "process / refund" ==> payment
     inventory -- "reserved, rejected, confirmed,<br/>confirm-failed, reservation-expired" --> order
@@ -298,15 +304,15 @@ Qualquer mensagem que não tenha transição a partir do estado atual é **ignor
 
 ```mermaid
 stateDiagram-v2
-    [*] --> PENDENTE: inventory.reserve
-    PENDENTE --> CONFIRMADA: inventory.confirm
-    PENDENTE --> EXPIRADA: expire-check (após 10 min)
-    PENDENTE --> LIBERADA: inventory.release
-    EXPIRADA --> EXPIRADA: confirm → responde confirm-failed
-    CONFIRMADA --> CONFIRMADA: expire-check → ignora
-    CONFIRMADA --> [*]
-    EXPIRADA --> [*]
-    LIBERADA --> [*]
+    [*] --> PENDING: inventory.reserve
+    PENDING --> CONFIRMED: inventory.confirm
+    PENDING --> EXPIRED: expire-check (após 10 min)
+    PENDING --> RELEASED: inventory.release
+    EXPIRED --> EXPIRED: confirm → responde confirm-failed
+    CONFIRMED --> CONFIRMED: expire-check → ignora
+    CONFIRMED --> [*]
+    EXPIRED --> [*]
+    RELEASED --> [*]
 ```
 
 ### 5.3 Pagamento (payment-service)
@@ -353,7 +359,7 @@ sequenceDiagram
 
     O->>MQ: inventory.reserve (relay da outbox)
     MQ->>I: inventory.commands.q
-    I->>I: TX: reserva PENDENTE + baixa estoque + outbox
+    I->>I: TX: reserva PENDING + baixa estoque + outbox
     I->>MQ: agenda expire-check (TTL 10 min)
     I->>MQ: inventory.reserved
     MQ->>O: order.saga.q
@@ -379,7 +385,7 @@ sequenceDiagram
     O->>O: → CONFIRMANDO
     O->>MQ: inventory.confirm
     MQ->>I: inventory.commands.q
-    I->>I: PENDENTE → CONFIRMADA
+    I->>I: PENDING → CONFIRMED
     I->>MQ: inventory.confirmed
     MQ->>O: order.saga.q
     O->>O: → PAGO
@@ -399,7 +405,7 @@ sequenceDiagram
     MQ->>N: ticket.issued
     N->>N: envia e-mail com PDF
 
-    Note over I: minuto 10: expire-check chega,<br/>reserva já CONFIRMADA → ignora
+    Note over I: minuto 10: expire-check chega,<br/>reserva já CONFIRMED → ignora
 ```
 
 ### 6.2 Pagamento chega depois da expiração (Fluxo D)
@@ -421,7 +427,7 @@ sequenceDiagram
 
     Note over MQ: minuto 10: TTL expira
     MQ->>I: expire-check (via DLX)
-    I->>I: reserva PENDENTE → EXPIRADA, devolve estoque
+    I->>I: reserva PENDING → EXPIRED, devolve estoque
     I->>MQ: inventory.reservation-expired
     MQ->>O: order.saga.q
     O->>O: estado PROCESSANDO_PAGAMENTO:<br/>sem transição → ack + log
@@ -432,7 +438,7 @@ sequenceDiagram
     O->>O: → CONFIRMANDO
     O->>MQ: inventory.confirm
     MQ->>I: inventory.commands.q
-    I->>I: reserva EXPIRADA: não confirma
+    I->>I: reserva EXPIRED: não confirma
     I->>MQ: inventory.confirm-failed
     MQ->>O: order.saga.q
 
@@ -772,6 +778,12 @@ classDiagram
 
 Padrões visíveis: **State** (`OrderState` + `Transition`), **Chain of Responsibility** (`PurchaseValidator`), **Command** (`SagaAction`), **Ports & Adapters** (DIP).
 
+Regras do pedido ([ADR 0005](adr/0005-multi-lot-reservation.md)), conferidas pelo `Order`, não pelo inventory:
+
+- todos os itens são do **mesmo evento**;
+- cada **setor aparece uma vez**, com a quantidade somada (e cada setor só tem um lote à venda por vez);
+- no máximo **4 ingressos no total** (soma das quantidades). Por isso, no máximo 4 itens.
+
 ### 7.3 inventory-service
 
 ```mermaid
@@ -786,8 +798,7 @@ classDiagram
         +Int available
         +Int halfPriceTotal
         +Int halfPriceAvailable
-        +Long version
-        +reserve(qty, type) Reservation
+        +reserve(orderId, qty, expiresAt) Reservation
         +release(Reservation)
     }
 
@@ -800,31 +811,34 @@ classDiagram
         +Instant expiresAt
         +confirm()
         +expire() Boolean
-        +release()
+        +release() Boolean
     }
 
     class ReservationStatus {
         <<enumeration>>
-        PENDENTE
-        CONFIRMADA
-        EXPIRADA
-        LIBERADA
+        PENDING
+        CONFIRMED
+        EXPIRED
+        RELEASED
     }
 
-    class StockGuard {
-        <<interface>>
-        +tryReserve(lotId, qty) Boolean
-        +giveBack(lotId, qty)
+    class LotStockRepository {
+        <<port>>
+        +save(LotStock)
+        +findByLotId(lotId) LotStock
+        +findByLotIdForReservation(lotId) LotStock
     }
-    class OptimisticLockStockGuard {
+    class JpaLotStockRepository {
         <<adapter>>
-        Postgres + @Version
+        SELECT ... FOR UPDATE
     }
-    class RedisStockGuard {
-        <<adapter>>
-        DECRBY atômico
+    class ReservationRepository {
+        <<port>>
+        +save(Reservation)
+        +findById(id) Reservation
     }
 
+    class CreateLotStocksUseCase
     class ReserveTicketsUseCase
     class ConfirmReservationUseCase
     class ExpireReservationUseCase
@@ -838,19 +852,23 @@ classDiagram
         publica em inventory.delay
     }
 
-    LotStock "1" o-- "*" Reservation
+    Reservation ..> LotStock : lotId
     Reservation --> ReservationStatus
-    StockGuard <|.. OptimisticLockStockGuard
-    StockGuard <|.. RedisStockGuard
-    ReserveTicketsUseCase --> StockGuard
+    LotStockRepository <|.. JpaLotStockRepository
+    CreateLotStocksUseCase --> LotStockRepository
+    ReserveTicketsUseCase --> LotStockRepository
+    ReserveTicketsUseCase --> ReservationRepository
     ReserveTicketsUseCase --> ExpirationScheduler
     ExpirationScheduler <|.. RabbitTtlExpirationScheduler
-    ConfirmReservationUseCase --> Reservation
-    ExpireReservationUseCase --> Reservation
-    ReleaseReservationUseCase --> StockGuard
+    ConfirmReservationUseCase --> ReservationRepository
+    ExpireReservationUseCase --> ReservationRepository
+    ReleaseReservationUseCase --> LotStockRepository
 ```
 
-`StockGuard` é uma **Strategy**: troque Postgres por Redis na Fase 5 sem tocar no caso de uso (Liskov + Open/Closed).
+- **Lock pessimista** ([ADR 0004](adr/0004-pessimistic-lock-for-stock.md)): na reserva, o estoque é lido com `findByLotIdForReservation`, que faz `SELECT ... FOR UPDATE`. Por isso `LotStock` não tem `version`. Com vários lotes no pedido, os locks são pegos em ordem de `lotId` ([ADR 0005](adr/0005-multi-lot-reservation.md)).
+- **`LotStock` não guarda a lista de reservas**: um lote pode ter milhares delas, e reservar só precisa do contador. Cada `Reservation` aponta para o seu lote pelo `lotId`.
+- **`CreateLotStocksUseCase`** é chamado pelo listener do `catalog.event-published`: publicar um evento cria o estoque de cada lote.
+- **Meia-entrada** (`halfPrice*`) ainda não foi implementada.
 
 ### 7.4 payment-service
 
@@ -1033,13 +1051,16 @@ classDiagram
         +String city
         +Instant startsAt
         +EventStatus status
+        +Long version
+        +addSector(Sector)
+        +addLot(sectorId, Lot)
         +publish()
     }
     class EventStatus {
         <<enumeration>>
-        RASCUNHO
-        PUBLICADO
-        ENCERRADO
+        DRAFT
+        PUBLISHED
+        CLOSED
     }
     class Sector {
         +UUID id
@@ -1172,16 +1193,14 @@ erDiagram
     lot_stock {
         uuid lot_id PK
         uuid sector_id
-        uuid event_id
         int total
         int available
         int half_price_total
         int half_price_available
-        bigint version
     }
     reservations {
         uuid id PK
-        uuid order_id UK
+        uuid order_id
         uuid lot_id FK
         int quantity
         varchar ticket_type
@@ -1190,6 +1209,8 @@ erDiagram
         timestamptz created_at
     }
 ```
+
+`lot_stock` não tem `event_id`: "mesmo evento" é regra do pedido, não do estoque ([ADR 0005](adr/0005-multi-lot-reservation.md)). `reservations` tem constraint única em `(order_id, lot_id)`: um pedido tem uma reserva por lote, e um pedido repetido não segura estoque duas vezes.
 
 ### 8.3 payment_db
 
@@ -1240,6 +1261,7 @@ erDiagram
         varchar city
         timestamptz starts_at
         varchar status
+        bigint version
     }
     sectors {
         uuid id PK
@@ -1320,8 +1342,10 @@ flowchart TB
         subgraph infra["infraestrutura"]
             pg[("postgres :5432<br/>7 databases")]
             rmq{{"rabbitmq :5672<br/>management :15672"}}
-            redis[("redis :6379")]
             mailhog["mailhog<br/>smtp :1025 · ui :8025"]
+        end
+        subgraph experiment["experimento futuro (opcional)"]
+            redis[("redis :6379")]
         end
         subgraph obs["observabilidade (opcional)"]
             prom["prometheus :9090"]
@@ -1333,10 +1357,12 @@ flowchart TB
     nginx --> identity & catalog & order & ticket
     apps --> pg
     apps --> rmq
-    inventory --> redis
+    inventory -.-> redis
     notification --> mailhog
     payment <--> gateway
     prom --> apps
     prom --> rmq
     graf --> prom
 ```
+
+O Redis aparece tracejado porque é só um experimento futuro (veja a [seção 2](#2-arquitetura-de-microsserviços)).

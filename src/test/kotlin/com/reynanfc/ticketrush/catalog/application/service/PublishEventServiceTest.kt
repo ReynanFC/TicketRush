@@ -7,6 +7,7 @@ import com.reynanfc.ticketrush.catalog.domain.exception.EventNotFoundException
 import com.reynanfc.ticketrush.catalog.domain.exception.EventNotInDraftException
 import com.reynanfc.ticketrush.catalog.domain.model.Event
 import com.reynanfc.ticketrush.catalog.fakes.InMemoryEventRepository
+import com.reynanfc.ticketrush.catalog.fakes.RecordingEventPublishedNotifier
 import com.reynanfc.ticketrush.catalog.fixtures.EventFixtures.anEvent
 import com.reynanfc.ticketrush.catalog.fixtures.LotFixtures.aLot
 import com.reynanfc.ticketrush.catalog.fixtures.SectorFixtures.aSector
@@ -15,12 +16,14 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
 
 class PublishEventServiceTest {
 
     // A new instance per test (JUnit lifecycle), so each test starts with an empty repository.
     private val repository = InMemoryEventRepository()
-    private val service = PublishEventService(repository)
+    private val notifier = RecordingEventPublishedNotifier()
+    private val service = PublishEventService(repository, notifier)
 
     // A saved DRAFT event with one sector and one lot: ready to be published.
     private fun aSavedPublishableEvent(): Event =
@@ -67,5 +70,26 @@ class PublishEventServiceTest {
         assertFailsWith<EventNotInDraftException> {
             service.publish(PublishEventCommand(event.id))
         }
+    }
+
+    @Test
+    fun `should notify once that the event was published`() {
+        val event = aSavedPublishableEvent()
+
+        service.publish(PublishEventCommand(event.id))
+
+        // Notified with the event already PUBLISHED, so listeners see the final state.
+        assertEquals(listOf(event.id to EventStatus.PUBLISHED), notifier.notified)
+    }
+
+    @Test
+    fun `should not notify when the event cannot be published`() {
+        val event = anEvent().also { repository.save(it) }
+
+        assertFailsWith<EventHasNoSectorsException> {
+            service.publish(PublishEventCommand(event.id))
+        }
+
+        assertTrue(notifier.notified.isEmpty())
     }
 }

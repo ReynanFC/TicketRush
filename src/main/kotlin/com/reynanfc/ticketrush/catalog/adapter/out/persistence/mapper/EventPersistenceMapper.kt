@@ -20,6 +20,7 @@ object EventPersistenceMapper {
         startsAt = event.startsAt,
         status = event.status,
         sectors = event.sectors.map(::toEntity).toMutableList(),
+        version = event.version,
     )
 
     fun toDomain(entity: EventEntity) = Event.restore(
@@ -31,6 +32,7 @@ object EventPersistenceMapper {
         startsAt = entity.startsAt,
         status = entity.status,
         sectors = entity.sectors.map(::toDomain),
+        version = checkNotNull(entity.version) { "Event ${entity.id} was loaded without a version" },
     )
 
     private fun toEntity(sector: Sector) = SectorEntity(

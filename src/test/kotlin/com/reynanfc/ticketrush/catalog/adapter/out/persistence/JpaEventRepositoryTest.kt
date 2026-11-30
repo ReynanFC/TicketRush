@@ -12,11 +12,13 @@ import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest
 import org.springframework.boot.jdbc.test.autoconfigure.AutoConfigureTestDatabase
 import org.springframework.context.annotation.Import
+import org.springframework.dao.OptimisticLockingFailureException
 import org.springframework.transaction.annotation.Propagation
 import org.springframework.transaction.annotation.Transactional
 import java.util.UUID
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 
@@ -110,5 +112,58 @@ class JpaEventRepositoryTest {
         assertEquals(setOf("Pista", "Camarote"), found.sectors.map { it.name }.toSet())
         assertEquals(2, found.sectors.single { it.id == pistaId }.lots.size)
         assertEquals(1, springDataRepository.count())
+    }
+
+    // Two organizers load the same event; the first one saves, the second saves a copy that is now stale.
+    @Test
+    fun `should reject saving an event that changed since it was read`() {
+        val event = anEvent().apply { addSector(aSector(name = "Pista")) }
+        repository.save(event)
+        val first = assertNotNull(repository.findById(event.id))
+        val second = assertNotNull(repository.findById(event.id))
+
+        first.addSector(aSector(name = "Camarote"))
+        repository.save(first)
+        second.addSector(aSector(name = "Backstage"))
+
+        assertFailsWith<OptimisticLockingFailureException> { repository.save(second) }
+
+        val found = assertNotNull(repository.findById(event.id))
+        assertEquals(setOf("Pista", "Camarote"), found.sectors.map { it.name }.toSet())
+    }
+
+    // The version belongs to the whole aggregate: a change deep inside it (a lot in a sector)
+    // must still make an older copy of the event stale.
+    @Test
+    fun `should reject a stale save even when only a lot changed`() {
+        val event = anEvent().apply { addSector(aSector(name = "Pista", lots = listOf(aLot()))) }
+        repository.save(event)
+        val first = assertNotNull(repository.findById(event.id))
+        val second = assertNotNull(repository.findById(event.id))
+        val pistaId = event.sectors.single().id
+
+        first.addLot(pistaId, aLot(name = "2º lote", sortOrder = 2, startsAt = LOT_ENDS_AT, endsAt = LOT_ENDS_AT.plusSeconds(3600)))
+        repository.save(first)
+        second.addLot(pistaId, aLot(name = "3º lote", sortOrder = 3, startsAt = LOT_ENDS_AT.plusSeconds(3600), endsAt = LOT_ENDS_AT.plusSeconds(7200)))
+
+        assertFailsWith<OptimisticLockingFailureException> { repository.save(second) }
+
+        val found = assertNotNull(repository.findById(event.id))
+        assertEquals(setOf("1º lote", "2º lote"), found.sectors.single().lots.map { it.name }.toSet())
+    }
+
+    // No false conflicts: load, change and save again, several times in a row.
+    @Test
+    fun `should accept consecutive updates that each start from a fresh read`() {
+        val event = anEvent()
+        repository.save(event)
+
+        listOf("Pista", "Camarote", "Backstage").forEach { name ->
+            val loaded = assertNotNull(repository.findById(event.id))
+            loaded.addSector(aSector(name = name))
+            repository.save(loaded)
+        }
+
+        assertEquals(3, assertNotNull(repository.findById(event.id)).sectors.size)
     }
 }

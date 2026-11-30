@@ -1,13 +1,13 @@
 package com.reynanfc.ticketrush.catalog.adapter.`in`.web.docs
 
-import com.reynanfc.ticketrush.catalog.adapter.`in`.web.dto.error.ErrorResponseDTO
-import com.reynanfc.ticketrush.catalog.adapter.`in`.web.dto.error.ValidationErrorResponseDTO
 import com.reynanfc.ticketrush.catalog.adapter.`in`.web.dto.request.AddLotRequestDTO
 import com.reynanfc.ticketrush.catalog.adapter.`in`.web.dto.request.AddSectorRequestDTO
 import com.reynanfc.ticketrush.catalog.adapter.`in`.web.dto.request.CreateEventRequestDTO
 import com.reynanfc.ticketrush.catalog.adapter.`in`.web.dto.response.EventResponseDTO
 import com.reynanfc.ticketrush.catalog.adapter.`in`.web.dto.response.LotResponseDTO
 import com.reynanfc.ticketrush.catalog.adapter.`in`.web.dto.response.SectorResponseDTO
+import com.reynanfc.ticketrush.shared.adapter.`in`.web.dto.error.ErrorResponseDTO
+import com.reynanfc.ticketrush.shared.adapter.`in`.web.dto.error.ValidationErrorResponseDTO
 import io.swagger.v3.oas.annotations.Operation
 import io.swagger.v3.oas.annotations.Parameter
 import io.swagger.v3.oas.annotations.headers.Header
@@ -20,7 +20,7 @@ import org.springframework.http.ResponseEntity
 import java.util.UUID
 
 // OpenAPI documentation of EventController. Kept apart so the controller only shows HTTP wiring.
-// Error bodies are produced by CatalogExceptionHandler: ValidationErrorResponseDTO (400) and ErrorResponseDTO (404, 422).
+// Error bodies: ValidationErrorResponseDTO (400, GlobalExceptionHandler) and ErrorResponseDTO (404, 409, 422, CatalogExceptionHandler).
 @Tag(
     name = "Events",
     description = "Catalog management: create an event, add sectors and lots, then publish it. " +

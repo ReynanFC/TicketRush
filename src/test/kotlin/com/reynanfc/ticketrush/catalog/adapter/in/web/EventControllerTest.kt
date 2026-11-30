@@ -9,6 +9,7 @@ import com.reynanfc.ticketrush.catalog.application.port.`in`.usecase.PublishEven
 import com.reynanfc.ticketrush.catalog.domain.exception.DuplicateSectorNameException
 import com.reynanfc.ticketrush.catalog.domain.exception.EventHasNoSectorsException
 import com.reynanfc.ticketrush.catalog.domain.exception.EventNotFoundException
+import com.reynanfc.ticketrush.catalog.domain.exception.LotEndsTooLateException
 import com.reynanfc.ticketrush.catalog.domain.exception.OverlappingLotWindowException
 import com.reynanfc.ticketrush.catalog.domain.exception.SectorNotFoundException
 import com.reynanfc.ticketrush.catalog.fixtures.AddLotCommandFixtures.anAddLotCommand
@@ -29,6 +30,7 @@ import org.mockito.BDDMockito.then
 import org.mockito.Mockito.verifyNoInteractions
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest
+import org.springframework.dao.OptimisticLockingFailureException
 import org.springframework.http.HttpHeaders
 import org.springframework.http.MediaType
 import org.springframework.test.context.bean.override.mockito.MockitoBean
@@ -40,7 +42,7 @@ import java.time.Instant
 import java.util.UUID
 import kotlin.test.Test
 
-// Web slice: only EventController, CatalogExceptionHandler and Jackson/validation are loaded. No database.
+// Web slice: only EventController, the exception handlers (catalog + global) and Jackson/validation are loaded. No database.
 // The use cases are Mockito mocks, so the domain rules do NOT run here: a test that expects a business
 // error must make the mock throw it. What is tested is the HTTP translation (status, body, headers).
 @WebMvcTest(EventController::class)
@@ -253,6 +255,29 @@ class EventControllerTest {
                 }
         }
 
+        // Someone else changed the event between our read and our save (@Version, #18).
+        // No retry: the organizer reloads the event and tries again.
+        @Test
+        fun `should return 409 when the event was changed by someone else`() {
+            val request = anAddSectorRequest()
+            val eventId = UUID.randomUUID()
+
+            given(addSectorUseCase.addSector(anAddSectorCommand(eventId, name = request.name)))
+                .willThrow(OptimisticLockingFailureException("Row was updated or deleted by another transaction"))
+
+            mockMvc.post("/events/{eventId}/sectors", eventId) {
+                contentType = MediaType.APPLICATION_JSON
+                content = jsonMapper.writeValueAsString(request)
+            }
+                .andExpect {
+                    status { isConflict() }
+                    jsonPath("$.status") { value(409) }
+                    jsonPath("$.error") { value("Conflict") }
+                    jsonPath("$.message") { exists() }
+                    jsonPath("$.path") { value("/events/$eventId/sectors") }
+                }
+        }
+
         @Test
         fun `should return 400 when eventId in the URL is not a UUID`() {
             mockMvc.post("/events/{eventId}/sectors", "abc") {
@@ -309,6 +334,25 @@ class EventControllerTest {
                     }
 
                 then(addLotUseCase).should().addLot(expectedCommand)
+            }
+
+            @Test
+            fun `should return 422 when adding a lot that ends after the event starts`() {
+                val request = anAddLotRequest()
+                val eventId = UUID.randomUUID()
+                val sectorId = UUID.randomUUID()
+
+                given(addLotUseCase.addLot(commandFor(eventId, sectorId, request)))
+                    .willThrow(LotEndsTooLateException("VIP", request.endsAt, Instant.parse("2030-03-20T23:00:00Z")))
+
+                mockMvc.post("/events/{eventId}/sectors/{sectorId}/lots", eventId, sectorId) {
+                    contentType = MediaType.APPLICATION_JSON
+                    content = jsonMapper.writeValueAsString(request)
+                }.andExpect {
+                    status { isUnprocessableContent() }
+                    jsonPath("$.status") { value(422) }
+                    jsonPath("$.message") { value("Lot 'VIP' must end before the event starts at 2030-03-20T23:00:00Z, but ends at ${request.endsAt}") }
+                }
             }
 
             @Test

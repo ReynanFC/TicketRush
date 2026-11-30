@@ -1,0 +1,166 @@
+# Caderno de estudo
+
+> O que fazer está nas **issues** do GitHub, agrupadas por milestone (um por passo do roadmap):
+> `gh issue list --milestone "Passo 3 — Reserva"`. Pontos de atenção têm a label `tech-debt`.
+>
+> Este arquivo guarda o que não "fecha": estrutura, decisões tomadas e conceitos aprendidos. Decisões grandes viram ADR em `docs/adr/`.
+
+# Passo 2 — Catálogo
+
+## Feito
+
+### Estrutura de pacotes (`catalog/`)
+
+```
+domain/
+  model/       Event (aggregate root), Sector, Lot
+  enums/       EventStatus
+  exception/   CatalogException (sealed) + uma exceção por regra (inclui EventNotFound, SectorNotFound)
+application/
+  port/in/command/   CreateEventCommand, AddSectorCommand, AddLotCommand, PublishEventCommand
+  port/in/usecase/   CreateEventUseCase, AddSectorUseCase, AddLotUseCase, PublishEventUseCase
+  port/out/          EventRepository (save, findById)
+  service/           um *Service por caso de uso, recebendo EventRepository no construtor (com logs SLF4J)
+adapter/
+  in/web/
+    EventController             implementa EventControllerDocs; DTO -> mapper -> use case -> mapper -> ResponseEntity
+    docs/            EventControllerDocs — anotações do Swagger (springdoc), fora do controller
+    dto/request/     *RequestDTO com Bean Validation (@field:...) e @Schema
+    dto/response/    *ResponseDTO (status é String, não o enum do domínio)
+    dto/error/       ErrorResponseDTO, ValidationErrorResponseDTO (+ FieldErrorDTO)
+    exception/       CatalogExceptionHandler (@RestControllerAdvice)
+    mapper/          EventWebMapper — toCommand (request -> command) e toResponse (domínio -> response)
+  out/persistence/
+    entity/          EventEntity, SectorEntity, LotEntity (@OneToMany unidirecional + @JoinColumn)
+    mapper/          EventPersistenceMapper — domínio ↔ entity (volta usa restore)
+    repository/      SpringDataEventRepository — JpaRepository<EventEntity, UUID>, interno ao adapter
+    JpaEventRepository          @Repository, implementa a porta EventRepository (o adapter em si)
+config/
+  CatalogConfiguration          @Bean de cada use case (devolve a interface)
+```
+
+Fora do `catalog/`: `config/OpenApiConfiguration` (título e convenções da API no Swagger UI, `/swagger-ui.html`).
+
+### API
+
+| Método | Rota | Sucesso | Erros |
+|---|---|---|---|
+| `POST` | `/events` | 201 + `Location` | 400 |
+| `POST` | `/events/{eventId}/sectors` | 201 + `Location` | 400, 404, 422 |
+| `POST` | `/events/{eventId}/sectors/{sectorId}/lots` | 201 + `Location` | 400, 404, 422 |
+| `POST` | `/events/{eventId}/publish` | 200 | 404, 422 |
+
+Erros no `CatalogExceptionHandler`: `CatalogException` -> `when` exaustivo (404 not found, 422 o resto); `@Valid`, JSON ilegível e UUID inválido na URL -> 400 com `fieldErrors`; `IllegalArgumentException` (require do domínio) -> 400; erros do Spring (405, 415) mantêm o status; resto -> 500 com stack trace só no log.
+
+Testes: `domain/model/` (domínio), `application/service/` (casos de uso com fake), `adapter/out/persistence/JpaEventRepositoryTest` (Postgres real, sem transação de teste), `adapter/in/web/EventControllerTest` (`@WebMvcTest`, use cases mockados: status, `Location`, corpo e tradução de erros; fixtures dos requests em `fixtures/web/`), `TicketRushApplicationTests` (fluxo completo via Spring), `fakes/InMemoryEventRepository`, `fixtures/`.
+
+### Regras do domínio
+
+| Classe | Regras |
+|---|---|
+| `Lot` | Janela de venda `[startsAt, endsAt)`, `isOnSaleAt(moment)`, `overlaps(other)`. |
+| `Sector` | `internal fun addLot`: rejeita `sortOrder` repetido e janelas sobrepostas. `restore(id, name, lots)`. |
+| `Event` | `status` com `private set`. `addSector` e `addLot(sectorId, lot)` só em DRAFT. `publish()` exige setores e lotes. `restore(...)` recria um evento existente (ex.: PUBLISHED). |
+
+### Decisões tomadas
+
+- `Lot.quantity` continua `var` (escolha do Reynan).
+- Validação de entrada (`init`) usa `require` → `IllegalArgumentException`. Regras de negócio usam exceções próprias com `if` + `throw`.
+- Lotes entram **pelo aggregate root** (`event.addLot`), e `Sector.addLot` é `internal`.
+- Command = dados + "endereço" (`eventId`, `sectorId`). Não tem `id` nem `status`: quem decide é o domínio.
+- **Reconstituição:** factory `restore` no `companion object` (acessa `private`). Rejeitadas: status no construtor (abre brecha), `@Entity` no domínio (quebra o hexagonal), reflection (frágil).
+- **JPA** no adapter, com entidades separadas do domínio. `ddl-auto: validate` confere as entidades contra a V1.
+- Services **sem `@Service`**: ligados via `CatalogConfiguration`, fora do core.
+- Core (`domain` + `application`) não importa nada de `org.springframework`.
+- A V1 foi editada porque ainda não chegou na `main`. Depois do merge, toda mudança vira V2.
+- DTOs com sufixo `DTO` (preferência do Reynan). Mapeamento fora do controller, em `EventWebMapper`.
+- Erros com DTO próprio (`ErrorResponseDTO`/`ValidationErrorResponseDTO`), não `ProblemDetail`.
+- `endsAt > startsAt` fica no domínio (`require` no `Lot`), não no DTO: regra entre campos, já garantida lá.
+- Logs: `DEBUG` na entrada do service, `INFO` depois do `save`; recusas logadas uma vez no handler (`WARN`), não com try/catch nos services. SLF4J no core é aceito (fachada, não framework).
+- Testes do controller mockam os use cases e forçam as exceções com `willThrow`: testam só a tradução para HTTP. A regra em si é testada no domínio (ex.: overlap no `SectorTest`); o fluxo ponta a ponta fica para um teste de integração.
+- **Virtual threads, não coroutines** (ADR 0002): JDBC é bloqueante, então `suspend` não traria ganho. Java 25 para evitar *pinning* em `synchronized`. Pool do Hikari fica em 10 até medir no passo 3.
+- **Lote termina antes do início do evento** (decidido em 2026-11-11, issue #10): `lot.endsAt < event.startsAt`, igualdade recusada. A conta fica no `Event.addLot` (só ele conhece o `startsAt`), lançando `LotEndsTooLateException` (422). Não vira `CHECK` no banco (envolve duas tabelas).
+- **Fluxo de branches:** `feat/...` / `chore/...` → PR para a `develop` (pipeline só de testes) → `main` só quando o passo estiver pronto.
+
+## Conceitos vistos nesta etapa
+
+Sessões anteriores: função pura, intervalo semiaberto, testes de borda, AAA, `@Nested`, `@ParameterizedTest`, fixtures, lifecycle do JUnit, backing property, `private set`, aggregate root, `sealed class`, `require` vs `if` + `throw`, `firstOrNull { }?.let { }`, *Tell, Don't Ask*.
+
+Sessão de 2026-11-09:
+- **Hexagonal:** port = interface na fronteira do core. **IN** = o que o core oferece (use case, implementado pelo core, chamado de fora). **OUT** = o que o core precisa (repository, implementado de fora, chamado pelo core). O core define as duas.
+- **Use case:** orquestra (buscar → domínio age → salvar), sem regra de negócio. Lista oficial do que o sistema faz; reaproveitável por vários adapters de entrada.
+- Inversão × injeção de dependência, command object, repository, fake em memória (e seu limite).
+- Reconstituição de aggregate (`restore` em `companion object`); por que mapper (MapStruct) não "pula" `private set` e reflection (Hibernate/Jackson) pula.
+- JPA em Kotlin: `plugin.jpa` / `allOpen`, não usar `data class`, `@OneToMany` unidirecional, `cascade` + `orphanRemoval`, `Optional` → `?`.
+- `@Transactional(readOnly = true)` e `LazyInitializationException` com `open-in-view: false`.
+- Testcontainers + `@ServiceConnection`; `@DataJpaTest` × `@SpringBootTest`; `Propagation.NOT_SUPPORTED` para o teste se comportar como produção.
+- `@Configuration` + `@Bean` para ligar o core no Spring sem anotar o core.
+- Kotlin: Elvis `?:` com `throw`, `internal`, function reference (`::toDomain`).
+- Git: cada commit deve compilar sozinho. TDD com `TODO()` (vermelho → verde).
+
+Sessão de 2026-11-10:
+- `@WebMvcTest`: slice só da web, use cases como `@MockitoBean`. `given(...).willReturn` / `willThrow`, `verifyNoInteractions`.
+- A nulidade do Kotlin vale em compilação: JSON sem campo obrigatório falha no Jackson (antes do `@Valid`), e um mock do Mockito pode devolver `null` num tipo não nulo quando o stub não casa (`equals` do command).
+- `jsonPath` compara tipos: `UUID`/`Instant` precisam de `toString()`. `doesNotExist()` passa com campo ausente ou `null`.
+- Cada camada de teste responde uma pergunta: domínio (regra), service (orquestração), controller (tradução HTTP), integração (tudo junto).
+- Virtual threads × coroutines, *pinning*, pool de conexões (HikariCP) e por que pool maior não é mais rápido.
+- Concorrência: coroutines/threads **geram** concorrência (testes); o banco (locks, update condicional) **protege** a regra.
+
+# Passo 3 — Reserva
+
+### Decisões tomadas
+
+- **Módulo `inventory/` separado** (ADR 0003, issue #11). Referência ao lote só por `lotId`; o `LotStock` guarda a própria cópia (`total`, `available`). Sem imports entre os domínios.
+- **O estoque nasce no `publish()`**: antes nada está à venda, depois os lotes estão congelados (`ensureDraft`).
+- **Comunicação por evento de integração do Spring**, via porta de saída no catalog (o core não conhece o Spring). Listener `@EventListener` síncrono, na mesma transação. O #18 (transação no use case) virou pré-requisito.
+- **Lock pessimista** (ADR 0004, #16): `SELECT ... FOR UPDATE` em `findByLotIdForReservation`, timeout de 3 s, `Propagation.MANDATORY`. A porta fala da intenção, não do lock. Otimista fica para edição de eventos; `UPDATE` condicional é o próximo passo se a fila virar gargalo. Sem a porta `StockGuard` por enquanto.
+- **Transação do caso de uso via decorator** (`TransactionalReserveTicketsUseCase` + `TransactionTemplate`), em `config/`: o service continua sem Spring.
+- **Vários lotes por pedido** (ADR 0005, #21): setores do mesmo evento, cada setor uma vez (quantidade somada), no máximo 4 ingressos. "Mesmo evento" e o limite de 4 são regras do `Order` (passo 4); o `LotStock` não tem `eventId`. Reserva tudo ou nada, em duas fases, com locks em ordem de `lotId`.
+- **`UNIQUE (order_id, lot_id)`** como última camada; o back recusa `lotId` repetido antes (no `init` do command).
+- **Uma transação por caso de uso do catalog** (#18): `TransactionTemplate` em cada bean do `CatalogConfiguration` (object expression). Lock otimista no `Event`: `@Version` no `EventEntity` (V3), a versão viaja pelo domínio via `restore`, e `OPTIMISTIC_FORCE_INCREMENT` sobe a versão mesmo quando só um setor ou lote mudou. Conflito → 409, sem retry: o cliente recarrega.
+- **Estoque criado no publish** (#19): `PublishEventService` → porta `EventPublishedNotifier` → `SpringEventPublishedNotifier` publica `CatalogEventPublished` (em `catalog/api/event`, o único pacote que outro módulo importa) → `CatalogEventPublishedListener` (adapter de entrada do inventory) → `CreateLotStocksService`. Um evento por publicação, com todos os lotes; uma mudança depois de publicado seria outro evento (ex.: `CatalogLotAdded`). Falha no estoque = rollback, o evento continua `DRAFT`.
+- **Adapter web provisório da reserva** (#17): `POST /reservations` com `orderId` e itens no corpo. No desenho final o inventory não é exposto ao front; sai no passo 4, quando o `POST /orders` assumir.
+- **Erros HTTP** (#17): sem estoque → 409 (o pedido é válido, mas conflita com o estado atual); timeout do lock → 503 + `Retry-After` (tente de novo, não é falta de ingresso); pedido repetido (`UNIQUE`) → 409 sem vazar o SQL.
+- **Handlers de erro por módulo** (#17, resolveu o #6): o genérico (`@Valid`, JSON inválido, `IllegalArgumentException`, 500) foi para `shared/adapter/in/web` (`GlobalExceptionHandler`, consultado por último). Cada módulo tem o seu, escopado por pacote e consultado antes.
+- **Redis fora por enquanto**: o lock pessimista basta. Fica como experimento futuro, medido com teste de carga e registrado em ADR (MODELAGEM.md, seção 2).
+
+## Conceitos vistos nesta etapa
+
+Sessão de 2026-11-12:
+- **Bounded context:** o mesmo assunto ("lote") com modelos diferentes por contexto. Catálogo = vitrine (o que está à venda); inventory = contador disputado (quantos restam).
+- **Tamanho do aggregate:** o menor conjunto que precisa ficar consistente junto. Estoque dentro do `Event` = lock no evento inteiro (um caixa para o estádio todo).
+- **Lost update:** dois leem o mesmo valor, os dois checam, os dois gravam; o segundo apaga o primeiro sem perceber. "Checar e decrementar" precisa ser uma operação atômica.
+- Estratégias contra lost update (comparação no #16): UPDATE condicional (`WHERE available >= qty` + linhas afetadas), lock otimista (`@Version`), lock pessimista (`SELECT ... FOR UPDATE`).
+- **Evento de integração × domínio:** o contrato entre módulos leva só dados simples; nunca as classes do domínio.
+- `@EventListener` (síncrono, mesma transação, falha = rollback de tudo) × `@TransactionalEventListener` (`AFTER_COMMIT`: falha deixa inconsistência; sem transação ativa o listener nem é chamado).
+- **Por que a mensageria só no passo 5:** no monólito, uma transação já garante tudo ou nada. RabbitMQ entra quando essa garantia some (outbox no passo 5, saga no passo 6). A porta criada agora troca só de adapter.
+
+Sessão de 2026-11-18:
+- **Lost update na prática:** o teste de concorrência falhou primeiro (50 de 50 reservas passaram com 10 ingressos). Em `READ COMMITTED`, cada transação grava um valor válido sozinho, então o `CHECK (available >= 0)` nunca dispara.
+- **`SELECT ... FOR UPDATE`:** o lock vale até o fim da transação; quem chega depois espera e lê o valor já atualizado.
+- **`Propagation.MANDATORY`:** exige uma transação aberta. Sem ela, o lock sumiria no fim do próprio `find`.
+- **Lock timeout** (`jakarta.persistence.lock.timeout`): melhor recusar com erro do que esperar para sempre. Cada comprador na fila segura uma conexão do pool, e virtual thread não resolve isso.
+- **Teste de concorrência:** `CountDownLatch` para soltar todos ao mesmo tempo, sem transação de teste (cada thread abre a sua, como uma requisição real).
+
+Sessão de 2026-11-29:
+- **`@Transactional` do repositório × do caso de uso:** com `REQUIRED`, cada método abre a própria transação se não houver uma. O caso de uso precisa de várias operações juntas (lock + update + insert), então quem define o tamanho da transação é ele.
+- **`TransactionTemplate`:** transação programática (`execute { }` = BEGIN, bloco, COMMIT ou ROLLBACK). Bean criado pelo Spring Boot e ligado ao mesmo `PlatformTransactionManager` dos repositórios, por isso o `REQUIRED` deles entra na transação aberta. Mais explícito que o proxy do `@Transactional`.
+- **Decorator:** implementa a mesma interface, embrulha o objeto real e acrescenta um comportamento (aqui, a transação).
+- **Bounded context × SRP:** o mesmo raciocínio em escalas diferentes. Uma classe/modelo responde a um único ator (`Lot` ao organizador, `LotStock` aos compradores).
+- **Deadlock:** ciclo de espera entre transações que travam as mesmas linhas em ordens diferentes. Prevenção: travar sempre na mesma ordem. Retry é remédio, não prevenção.
+- **Duas fases (reservar em memória, salvar depois):** o service fica correto mesmo sem depender da transação (fakes não têm rollback).
+- **Defesa em profundidade:** o back valida primeiro (falha cedo, erro claro, log com contexto) e a constraint do banco protege o que escapar. Ex.: lote repetido no mesmo pedido causaria lost update dentro da própria transação; o `UNIQUE (order_id, lot_id)` barra.
+- **Dono da regra:** cada regra fica no módulo que ela descreve, mesmo que isso deixe uma pendência até o passo 4.
+- Kotlin: `distinctBy`, desestruturação de `Pair` em lambda (`{ (_, reservation) -> }`), `sortedBy`.
+
+Sessão de 2026-11-30:
+- **Lock otimista em aggregate:** a mudança num lote fica dois níveis abaixo do `Event`, então o `@Version` sozinho não sobe; `OPTIMISTIC_FORCE_INCREMENT` força. O `flush()` no `save` faz o conflito aparecer dentro do adapter.
+- **Spring Data e entidade nova:** com id atribuído pelo domínio, `version == null` é o que diz ao Spring que a entidade é nova (ajuda no #5).
+- **Evento no passado** (`CatalogEventPublished`): anuncia um fato que já aconteceu, não um pedido. No monólito chega uma vez; com RabbitMQ (passo 5) pode chegar duas, e o listener vai precisar ser idempotente.
+- **A porta recebe o domínio, o adapter converte para o contrato**, igual ao mapper de persistência. O listener é um adapter de entrada, como um controller.
+- **Notificar depois do `save`:** na mesma transação tanto faz, mas é a ordem certa quando o adapter virar outbox.
+- **A porta não devolve o que não cria:** `save(event)` devolvendo `Event` faria parecer que veio do banco algo que é o mesmo objeto.
+- **`@RestControllerAdvice` é global** por padrão. `basePackageClasses` diz para quais controllers ele vale; `@Order` diz qual é consultado primeiro. O Spring usa o primeiro advice que tenha um handler compatível (inclusive por superclasse), e o "mais específico vence" só vale dentro de um mesmo advice. Sem `@Order`, todos empatam em `LOWEST_PRECEDENCE`.
+- **`mostSpecificCause`:** desce a cadeia de `cause` até a exceção original (a do driver), útil para o log sem mandar o SQL ao cliente.
+- **Mockito + Kotlin:** `any()` devolve `null` e quebra em parâmetro não nulo; passar o command esperado (data class com `equals`).
+- **Monólito modular:** o monólito vai até o passo 5; no 6, separar vira quase só mover código, porque as fronteiras (portas, `catalog.api`, eventos) já existem.
