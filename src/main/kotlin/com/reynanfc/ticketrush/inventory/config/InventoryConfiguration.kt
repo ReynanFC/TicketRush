@@ -1,8 +1,10 @@
 package com.reynanfc.ticketrush.inventory.config
 
+import com.reynanfc.ticketrush.inventory.application.port.`in`.usecase.CreateLotStocksUseCase
 import com.reynanfc.ticketrush.inventory.application.port.`in`.usecase.ReserveTicketsUseCase
 import com.reynanfc.ticketrush.inventory.application.port.out.LotStockRepository
 import com.reynanfc.ticketrush.inventory.application.port.out.ReservationRepository
+import com.reynanfc.ticketrush.inventory.application.service.CreateLotStocksService
 import com.reynanfc.ticketrush.inventory.application.service.ReserveTicketsService
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
@@ -25,5 +27,11 @@ class InventoryConfiguration {
     ): ReserveTicketsUseCase {
         val service = ReserveTicketsService(lotStockRepository, reservationRepository, clock)
         return TransactionalReserveTicketsUseCase(service, transactionTemplate)
+    }
+
+    // No TransactionTemplate here on purpose: it runs inside the catalog's publish transaction (see the listener).
+    @Bean
+    fun createLotStocksService(lotStockRepository: LotStockRepository): CreateLotStocksUseCase {
+        return CreateLotStocksService(lotStockRepository)
     }
 }
