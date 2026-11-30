@@ -42,7 +42,7 @@ import java.time.Instant
 import java.util.UUID
 import kotlin.test.Test
 
-// Web slice: only EventController, CatalogExceptionHandler and Jackson/validation are loaded. No database.
+// Web slice: only EventController, the exception handlers (catalog + global) and Jackson/validation are loaded. No database.
 // The use cases are Mockito mocks, so the domain rules do NOT run here: a test that expects a business
 // error must make the mock throw it. What is tested is the HTTP translation (status, body, headers).
 @WebMvcTest(EventController::class)
