@@ -24,6 +24,11 @@ class Event(
     var status: EventStatus = EventStatus.DRAFT
         private set
 
+    // Optimistic lock (#18): the version this copy was read with. Null until the event is first saved.
+    // The domain never uses it in a rule; it only carries it so the adapter can detect a stale save.
+    var version: Long? = null
+        private set
+
     private val _sectors = mutableListOf<Sector>()
     val sectors: List<Sector> get() = _sectors
 
@@ -45,6 +50,7 @@ class Event(
             startsAt: Instant,
             status: EventStatus,
             sectors: List<Sector>,
+            version: Long,
         ): Event {
             return Event(
                 id = id,
@@ -55,6 +61,7 @@ class Event(
                 startsAt = startsAt,
             ).apply {
                 this.status = status
+                this.version = version
                 _sectors.addAll(sectors)
             }
         }

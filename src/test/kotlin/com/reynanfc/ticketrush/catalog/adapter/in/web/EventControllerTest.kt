@@ -30,6 +30,7 @@ import org.mockito.BDDMockito.then
 import org.mockito.Mockito.verifyNoInteractions
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest
+import org.springframework.dao.OptimisticLockingFailureException
 import org.springframework.http.HttpHeaders
 import org.springframework.http.MediaType
 import org.springframework.test.context.bean.override.mockito.MockitoBean
@@ -251,6 +252,29 @@ class EventControllerTest {
                     status { isUnprocessableContent() }
                     jsonPath("$.status") { value(422) }
                     jsonPath("$.message") { value("A sector named 'Pista' already exists in the event") }
+                }
+        }
+
+        // Someone else changed the event between our read and our save (@Version, #18).
+        // No retry: the organizer reloads the event and tries again.
+        @Test
+        fun `should return 409 when the event was changed by someone else`() {
+            val request = anAddSectorRequest()
+            val eventId = UUID.randomUUID()
+
+            given(addSectorUseCase.addSector(anAddSectorCommand(eventId, name = request.name)))
+                .willThrow(OptimisticLockingFailureException("Row was updated or deleted by another transaction"))
+
+            mockMvc.post("/events/{eventId}/sectors", eventId) {
+                contentType = MediaType.APPLICATION_JSON
+                content = jsonMapper.writeValueAsString(request)
+            }
+                .andExpect {
+                    status { isConflict() }
+                    jsonPath("$.status") { value(409) }
+                    jsonPath("$.error") { value("Conflict") }
+                    jsonPath("$.message") { exists() }
+                    jsonPath("$.path") { value("/events/$eventId/sectors") }
                 }
         }
 
