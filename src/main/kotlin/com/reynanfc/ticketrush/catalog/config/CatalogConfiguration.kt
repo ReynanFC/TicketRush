@@ -8,6 +8,7 @@ import com.reynanfc.ticketrush.catalog.application.port.`in`.usecase.AddLotUseCa
 import com.reynanfc.ticketrush.catalog.application.port.`in`.usecase.AddSectorUseCase
 import com.reynanfc.ticketrush.catalog.application.port.`in`.usecase.CreateEventUseCase
 import com.reynanfc.ticketrush.catalog.application.port.`in`.usecase.PublishEventUseCase
+import com.reynanfc.ticketrush.catalog.application.port.out.EventPublishedNotifier
 import com.reynanfc.ticketrush.catalog.application.port.out.EventRepository
 import com.reynanfc.ticketrush.catalog.application.service.AddLotService
 import com.reynanfc.ticketrush.catalog.application.service.AddSectorService
@@ -65,9 +66,10 @@ class CatalogConfiguration {
     @Bean
     fun publishEventUseCase(
         eventRepository: EventRepository,
+        eventPublishedNotifier: EventPublishedNotifier,
         transactionTemplate: TransactionTemplate,
     ): PublishEventUseCase {
-        val service = PublishEventService(eventRepository)
+        val service = PublishEventService(eventRepository, eventPublishedNotifier)
         return object : PublishEventUseCase {
             override fun publish(command: PublishEventCommand): Event =
                 transactionTemplate.execute { service.publish(command) }!!
