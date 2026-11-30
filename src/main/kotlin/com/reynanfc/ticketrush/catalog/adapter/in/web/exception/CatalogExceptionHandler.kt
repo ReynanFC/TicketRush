@@ -15,6 +15,7 @@ import com.reynanfc.ticketrush.catalog.domain.exception.SectorHasNoLotsException
 import com.reynanfc.ticketrush.catalog.domain.exception.SectorNotFoundException
 import jakarta.servlet.http.HttpServletRequest
 import org.slf4j.LoggerFactory
+import org.springframework.dao.OptimisticLockingFailureException
 import org.springframework.http.HttpStatus
 import org.springframework.http.ResponseEntity
 import org.springframework.http.converter.HttpMessageNotReadableException
@@ -48,6 +49,13 @@ class CatalogExceptionHandler {
         }
         log.warn("Request rejected: {} {} -> {} {}: {}", request.method, request.requestURI, status.value(), ex.javaClass.simpleName, ex.message)
         return error(status, ex.message.orEmpty(), request)
+    }
+
+    // Someone else changed the event between our read and our save (@Version, #18). No retry: the client reloads.
+    @ExceptionHandler(OptimisticLockingFailureException::class)
+    fun handleConflict(ex: OptimisticLockingFailureException, request: HttpServletRequest): ResponseEntity<ErrorResponseDTO> {
+        log.warn("Request rejected: {} {} -> 409 concurrent change: {}", request.method, request.requestURI, ex.message)
+        return error(HttpStatus.CONFLICT, "The event was changed by someone else. Reload it and try again.", request)
     }
 
     @ExceptionHandler(MethodArgumentNotValidException::class)

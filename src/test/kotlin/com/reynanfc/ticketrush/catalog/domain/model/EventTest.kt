@@ -23,6 +23,7 @@ import java.util.UUID
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class EventTest {
@@ -73,6 +74,7 @@ class EventTest {
             startsAt = EVENT_STARTS_AT,
             status = status,
             sectors = sectors,
+            version = 3,
         )
 
         @Test
@@ -112,8 +114,19 @@ class EventTest {
                     startsAt = EVENT_STARTS_AT,
                     status = EventStatus.DRAFT,
                     sectors = emptyList(),
+                    version = 0,
                 )
             }
+        }
+
+        @Test
+        fun `should keep the version it was read with`() {
+            assertEquals(3, aRestoredEvent(EventStatus.DRAFT, emptyList()).version)
+        }
+
+        @Test
+        fun `should have no version before the first save`() {
+            assertNull(anEvent().version)
         }
     }
 
