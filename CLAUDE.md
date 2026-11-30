@@ -27,8 +27,8 @@ Kotlin on the backend, Gradle, hexagonal architecture (he doesn't understand it 
 
 1. **Setup** (done): Spring Boot monolith with Gradle Kotlin DSL, Postgres in Docker Compose, Flyway, an integration test with Testcontainers, CI on GitHub Actions, protected `main`.
 2. Catalog (done): events, sectors and lots in hexagonal style, compared with the layered style of Caraíva.
-3. **Reservation** (current): stock and a concurrency test (never sell more than the stock).
-4. Order as a state machine, with a 10-minute expiration.
+3. Reservation (done): stock and a concurrency test (never sell more than the stock).
+4. **Order** (current): order as a state machine, with a 10-minute expiration.
 5. Spring events → outbox → RabbitMQ, still inside the monolith.
 6. Extract the microservices following MODELAGEM.md.
 7. Rateio in another repository, then swap the fake gateway for the `RateioClient`.
