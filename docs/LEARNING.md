@@ -117,6 +117,12 @@ Sessão de 2026-11-10:
 - **Transação do caso de uso via decorator** (`TransactionalReserveTicketsUseCase` + `TransactionTemplate`), em `config/`: o service continua sem Spring.
 - **Vários lotes por pedido** (ADR 0005, #21): setores do mesmo evento, cada setor uma vez (quantidade somada), no máximo 4 ingressos. "Mesmo evento" e o limite de 4 são regras do `Order` (passo 4); o `LotStock` não tem `eventId`. Reserva tudo ou nada, em duas fases, com locks em ordem de `lotId`.
 - **`UNIQUE (order_id, lot_id)`** como última camada; o back recusa `lotId` repetido antes (no `init` do command).
+- **Uma transação por caso de uso do catalog** (#18): `TransactionTemplate` em cada bean do `CatalogConfiguration` (object expression). Lock otimista no `Event`: `@Version` no `EventEntity` (V3), a versão viaja pelo domínio via `restore`, e `OPTIMISTIC_FORCE_INCREMENT` sobe a versão mesmo quando só um setor ou lote mudou. Conflito → 409, sem retry: o cliente recarrega.
+- **Estoque criado no publish** (#19): `PublishEventService` → porta `EventPublishedNotifier` → `SpringEventPublishedNotifier` publica `CatalogEventPublished` (em `catalog/api/event`, o único pacote que outro módulo importa) → `CatalogEventPublishedListener` (adapter de entrada do inventory) → `CreateLotStocksService`. Um evento por publicação, com todos os lotes; uma mudança depois de publicado seria outro evento (ex.: `CatalogLotAdded`). Falha no estoque = rollback, o evento continua `DRAFT`.
+- **Adapter web provisório da reserva** (#17): `POST /reservations` com `orderId` e itens no corpo. No desenho final o inventory não é exposto ao front; sai no passo 4, quando o `POST /orders` assumir.
+- **Erros HTTP** (#17): sem estoque → 409 (o pedido é válido, mas conflita com o estado atual); timeout do lock → 503 + `Retry-After` (tente de novo, não é falta de ingresso); pedido repetido (`UNIQUE`) → 409 sem vazar o SQL.
+- **Handlers de erro por módulo** (#17, resolveu o #6): o genérico (`@Valid`, JSON inválido, `IllegalArgumentException`, 500) foi para `shared/adapter/in/web` (`GlobalExceptionHandler`, consultado por último). Cada módulo tem o seu, escopado por pacote e consultado antes.
+- **Redis fora por enquanto**: o lock pessimista basta. Fica como experimento futuro, medido com teste de carga e registrado em ADR (MODELAGEM.md, seção 2).
 
 ## Conceitos vistos nesta etapa
 
@@ -146,3 +152,15 @@ Sessão de 2026-11-29:
 - **Defesa em profundidade:** o back valida primeiro (falha cedo, erro claro, log com contexto) e a constraint do banco protege o que escapar. Ex.: lote repetido no mesmo pedido causaria lost update dentro da própria transação; o `UNIQUE (order_id, lot_id)` barra.
 - **Dono da regra:** cada regra fica no módulo que ela descreve, mesmo que isso deixe uma pendência até o passo 4.
 - Kotlin: `distinctBy`, desestruturação de `Pair` em lambda (`{ (_, reservation) -> }`), `sortedBy`.
+
+Sessão de 2026-11-30:
+- **Lock otimista em aggregate:** a mudança num lote fica dois níveis abaixo do `Event`, então o `@Version` sozinho não sobe; `OPTIMISTIC_FORCE_INCREMENT` força. O `flush()` no `save` faz o conflito aparecer dentro do adapter.
+- **Spring Data e entidade nova:** com id atribuído pelo domínio, `version == null` é o que diz ao Spring que a entidade é nova (ajuda no #5).
+- **Evento no passado** (`CatalogEventPublished`): anuncia um fato que já aconteceu, não um pedido. No monólito chega uma vez; com RabbitMQ (passo 5) pode chegar duas, e o listener vai precisar ser idempotente.
+- **A porta recebe o domínio, o adapter converte para o contrato**, igual ao mapper de persistência. O listener é um adapter de entrada, como um controller.
+- **Notificar depois do `save`:** na mesma transação tanto faz, mas é a ordem certa quando o adapter virar outbox.
+- **A porta não devolve o que não cria:** `save(event)` devolvendo `Event` faria parecer que veio do banco algo que é o mesmo objeto.
+- **`@RestControllerAdvice` é global** por padrão. `basePackageClasses` diz para quais controllers ele vale; `@Order` diz qual é consultado primeiro. O Spring usa o primeiro advice que tenha um handler compatível (inclusive por superclasse), e o "mais específico vence" só vale dentro de um mesmo advice. Sem `@Order`, todos empatam em `LOWEST_PRECEDENCE`.
+- **`mostSpecificCause`:** desce a cadeia de `cause` até a exceção original (a do driver), útil para o log sem mandar o SQL ao cliente.
+- **Mockito + Kotlin:** `any()` devolve `null` e quebra em parâmetro não nulo; passar o command esperado (data class com `equals`).
+- **Monólito modular:** o monólito vai até o passo 5; no 6, separar vira quase só mover código, porque as fronteiras (portas, `catalog.api`, eventos) já existem.
