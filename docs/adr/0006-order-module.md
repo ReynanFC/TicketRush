@@ -35,7 +35,9 @@ CREATED ──reserved──► AWAITING_PAYMENT ──pay (fake)──► PAID
 `OrderState` é uma `sealed interface`. Cada estado é um objeto que decide as próprias transições:
 `on(event) → Transition(next, actions)`.
 
-- Kotlin confere o `when` exaustivo sobre os eventos; um evento novo não compila até cada estado decidir o que fazer.
+- Cada estado lista só os eventos que espera; o resto cai num `else` e é ignorado. Os estados finais nem têm `when`.
+  Troca consciente: um evento novo **compila** sem que nenhum estado decida nada (cai no `else` de todos). Quem
+  protege isso são os testes do `OrderStateTest`, e não o compilador.
 - Um evento sem transição a partir do estado atual é **ignorado e registrado em log**, não é erro. É uma duplicata ou
   um atraso (MODELAGEM.md, seção 5.1), e isso vai importar quando as mensagens chegarem duas vezes (passo 5).
 - O estado não executa efeitos (reservar, liberar). Ele devolve **ações**, e o caso de uso as executa pelas portas.
