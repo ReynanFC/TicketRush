@@ -10,6 +10,7 @@ import jakarta.persistence.Id
 import jakarta.persistence.JoinColumn
 import jakarta.persistence.OneToMany
 import jakarta.persistence.Table
+import jakarta.persistence.Version
 import java.time.Instant
 import java.util.UUID
 
@@ -43,4 +44,9 @@ class EventEntity(
     @OneToMany(cascade = [CascadeType.ALL], orphanRemoval = true)
     @JoinColumn(name = "event_id", nullable = false)
     var sectors: MutableList<SectorEntity> = mutableListOf(),
+
+    // Version of the whole aggregate (#18), raised on every save by JpaEventRepository.
+    // Null means a new event: Spring Data then persists it without a SELECT first.
+    @Version
+    var version: Long? = null,
 )

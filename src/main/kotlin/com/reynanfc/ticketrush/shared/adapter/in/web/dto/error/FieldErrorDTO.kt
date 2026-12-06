@@ -1,4 +1,4 @@
-package com.reynanfc.ticketrush.catalog.adapter.`in`.web.dto.error
+package com.reynanfc.ticketrush.shared.adapter.`in`.web.dto.error
 
 import io.swagger.v3.oas.annotations.media.Schema
 
