@@ -15,6 +15,9 @@ class InMemoryEventRepository : EventRepository {
 
     override fun findById(id: UUID): Event? = events[id]
 
+    override fun findByLotIds(lotIds: Set<UUID>): List<Event> =
+        events.values.filter { event -> event.sectors.any { sector -> sector.lots.any { it.id in lotIds } } }
+
     // Test-only helper, not part of the port.
     fun count(): Int = events.size
 }
