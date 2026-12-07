@@ -19,8 +19,11 @@ import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest
 import org.springframework.boot.jdbc.test.autoconfigure.AutoConfigureTestDatabase
 import org.springframework.context.annotation.Import
 import org.springframework.dao.DataIntegrityViolationException
+import org.springframework.transaction.IllegalTransactionStateException
+import org.springframework.transaction.PlatformTransactionManager
 import org.springframework.transaction.annotation.Propagation
 import org.springframework.transaction.annotation.Transactional
+import org.springframework.transaction.support.TransactionTemplate
 import java.util.UUID
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -47,6 +50,9 @@ class JpaInventoryRepositoryTest {
 
     @Autowired
     private lateinit var springDataReservationRepository: SpringDataReservationRepository
+
+    @Autowired
+    private lateinit var transactionManager: PlatformTransactionManager
 
     // No rollback without a test transaction, so clean up by hand. Reservations first, because of the FK.
     @AfterEach
@@ -141,6 +147,30 @@ class JpaInventoryRepositoryTest {
             reservationRepository.save(aReservation(orderId = ORDER_ID, lotId = OTHER_LOT_ID))
 
             assertEquals(2, springDataReservationRepository.count())
+        }
+
+        /** Saved OTHER_LOT_ID first: the query must still return (and lock) LOT_ID first. */
+        @Test
+        fun `should find the reservations of an order sorted by lot`() {
+            lotStockRepository.save(aLotStock(lotId = LOT_ID))
+            lotStockRepository.save(aLotStock(lotId = OTHER_LOT_ID, sectorId = OTHER_SECTOR_ID))
+            reservationRepository.save(aReservation(orderId = ORDER_ID, lotId = OTHER_LOT_ID))
+            reservationRepository.save(aReservation(orderId = ORDER_ID, lotId = LOT_ID))
+            reservationRepository.save(aReservation(orderId = UUID.randomUUID(), lotId = LOT_ID))
+
+            val found = TransactionTemplate(transactionManager).execute {
+                reservationRepository.findByOrderIdForUpdate(ORDER_ID)
+            }!!
+
+            assertEquals(listOf(LOT_ID, OTHER_LOT_ID), found.map { it.lotId })
+        }
+
+        /** Propagation MANDATORY: a lock outside a transaction would be released right away, so it is refused. */
+        @Test
+        fun `should refuse to lock the reservations outside a transaction`() {
+            assertFailsWith<IllegalTransactionStateException> {
+                reservationRepository.findByOrderIdForUpdate(ORDER_ID)
+            }
         }
     }
 }
