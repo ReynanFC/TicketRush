@@ -16,6 +16,17 @@ class InMemoryReservationRepository : ReservationRepository {
 
     override fun findById(id: UUID): Reservation? = reservations[id]?.copy()
 
+    /** No real lock in memory; sorted by lotId like the JPA query, so tests see the same lock order. */
+    override fun findByOrderIdForUpdate(orderId: UUID): List<Reservation> =
+        reservations.values.filter { it.orderId == orderId }.sortedBy { it.lotId }.map { it.copy() }
+
+    /** Test-only helper, not part of the port. */
+    fun findByOrderId(orderId: UUID): List<Reservation> = findByOrderIdForUpdate(orderId)
+
+    override fun saveAll(reservations: List<Reservation>) {
+        reservations.forEach { reservation -> save(reservation) }
+    }
+
     // Test-only helper, not part of the port.
     fun count(): Int = reservations.size
 
