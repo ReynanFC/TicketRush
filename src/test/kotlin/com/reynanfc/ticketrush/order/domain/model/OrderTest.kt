@@ -81,7 +81,7 @@ class OrderTest {
             assertEquals(SECTOR_ID, exception.sectorId)
         }
 
-        // The limit is on the sum of the quantities, not on the number of items.
+        /** The limit is on the sum of the quantities, not on the number of items. */
         @Test
         fun `should reject more than 4 tickets in total`() {
             val exception = assertFailsWith<TooManyTicketsException> {

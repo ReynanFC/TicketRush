@@ -16,7 +16,7 @@ object OrderFixtures {
     val SECTOR_ID: UUID = UUID.fromString("00000000-0000-0000-0000-00000000b001")
     val LOT_ID: UUID = UUID.fromString("00000000-0000-0000-0000-00000000a001")
 
-    // Another sector of the same event, with its own lot.
+    /** Another sector of the same event, with its own lot. */
     val OTHER_SECTOR_ID: UUID = UUID.fromString("00000000-0000-0000-0000-00000000b002")
     val OTHER_LOT_ID: UUID = UUID.fromString("00000000-0000-0000-0000-00000000a002")
 
@@ -39,7 +39,7 @@ object OrderFixtures {
         unitPriceCents: Long = 40000,
     ) = aPlacedItem(sectorId = OTHER_SECTOR_ID, lotId = OTHER_LOT_ID, quantity = quantity, unitPriceCents = unitPriceCents)
 
-    // A new order, in Created.
+    /** A new order, in Created. */
     fun anOrder(
         userId: UUID = USER_ID,
         items: List<PlacedItem> = listOf(aPlacedItem()),
