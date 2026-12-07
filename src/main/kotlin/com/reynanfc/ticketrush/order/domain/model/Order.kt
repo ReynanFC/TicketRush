@@ -24,6 +24,14 @@ class Order private constructor(
     var state: OrderState = Created
         private set
 
+    /**
+     * Optimistic lock (#31): the version this copy was read with. Null until the order is first saved.
+     *
+     * The domain never uses it in a rule; it only carries it so the adapter can detect a stale save.
+     */
+    var version: Long? = null
+        private set
+
     val totalCents: Long
         get() = items.sumOf { it.totalCents }
 
@@ -60,6 +68,31 @@ class Order private constructor(
                 eventId = eventIds.first(),
                 items = items.map { it.toOrderItem() },
             )
+        }
+
+        /**
+         * Rebuilds an order read from the database, in the [state] and [version] it was saved with.
+         *
+         * Does not check the rules of ADR 0005 again: they were checked by [place] when the order was born,
+         * and the items never change after that.
+         */
+        fun restore(
+            id: UUID,
+            userId: UUID,
+            eventId: UUID,
+            items: List<OrderItem>,
+            state: OrderState,
+            version: Long,
+        ): Order {
+            return Order(
+                id = id,
+                userId = userId,
+                eventId = eventId,
+                items = items,
+            ).apply {
+                this.state = state
+                this.version = version
+            }
         }
     }
 

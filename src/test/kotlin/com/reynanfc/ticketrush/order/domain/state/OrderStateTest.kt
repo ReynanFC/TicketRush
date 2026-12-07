@@ -20,7 +20,7 @@ import kotlin.test.assertTrue
  * `OrderApplyTest` proves that the order keeps what the state decides.
  */
 class OrderStateTest {
-    // Created
+
     @Test
     fun `Created should move to AwaitingPayment when the stock is reserved`() {
         val transition = Created.on(OrderEvent.StockReserved)
@@ -48,7 +48,6 @@ class OrderStateTest {
         assertTrue(transition.ignored)
     }
 
-    // AwaitingPayment
     @Test
     fun `AwaitingPayment should move to Paid and confirm the reservations when the payment is confirmed`() {
         val transition = AwaitingPayment.on(OrderEvent.PaymentConfirmed)
@@ -85,8 +84,10 @@ class OrderStateTest {
         assertTrue(transition.ignored)
     }
 
-    // One case per (final state, event): a failure names the exact pair, and the others still run.
-    // sealedSubclasses picks up a new event automatically.
+    /**
+     * One case per (final state, event): a failure names the exact pair, and the others still run.
+     * `sealedSubclasses` picks up a new event automatically.
+     */
     @ParameterizedTest(name = "{0} should ignore {1}")
     @MethodSource("finalStatesAndEvents")
     fun `final states should ignore every event`(state: OrderState, event: OrderEvent) {
