@@ -129,6 +129,11 @@ class CatalogTransactionTest {
             calls += PortCall("findById", TransactionSynchronizationManager.isActualTransactionActive())
             return delegate.findById(id)
         }
+
+        override fun findByLotIds(lotIds: Set<UUID>): List<Event> {
+            calls += PortCall("findByLotIds", TransactionSynchronizationManager.isActualTransactionActive())
+            return delegate.findByLotIds(lotIds)
+        }
     }
 
     // @Primary: CatalogConfiguration receives the spy instead of the JPA adapter.
