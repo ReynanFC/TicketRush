@@ -22,6 +22,7 @@ import com.reynanfc.ticketrush.catalog.domain.model.Sector
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import org.springframework.transaction.support.TransactionTemplate
+import java.time.Clock
 
 // Wires the catalog use cases into Spring, outside the core, so the services stay free of annotations.
 // Each use case runs in one transaction (#18): an object expression wraps the service in TransactionTemplate,
@@ -83,6 +84,6 @@ class CatalogConfiguration {
      * findByLotIds already runs in a read-only transaction. When the order calls it, it joins the order's transaction.
      */
     @Bean
-    fun purchasableLotQuery(eventRepository: EventRepository): PurchasableLotQuery =
-        PurchasableLotQueryService(eventRepository)
+    fun purchasableLotQuery(eventRepository: EventRepository, clock: Clock): PurchasableLotQuery =
+        PurchasableLotQueryService(eventRepository, clock)
 }

@@ -2,21 +2,26 @@ package com.reynanfc.ticketrush.catalog.application.service
 
 import com.reynanfc.ticketrush.catalog.api.query.PurchasableLot
 import com.reynanfc.ticketrush.catalog.domain.model.Event
+import com.reynanfc.ticketrush.catalog.domain.model.Lot
 import com.reynanfc.ticketrush.catalog.fakes.InMemoryEventRepository
 import com.reynanfc.ticketrush.catalog.fixtures.EventFixtures.anEvent
 import com.reynanfc.ticketrush.catalog.fixtures.LotFixtures.LOT_ENDS_AT
 import com.reynanfc.ticketrush.catalog.fixtures.LotFixtures.LOT_STARTS_AT
 import com.reynanfc.ticketrush.catalog.fixtures.LotFixtures.aLot
 import com.reynanfc.ticketrush.catalog.fixtures.SectorFixtures.aSector
+import java.time.Clock
+import java.time.Instant
+import java.time.ZoneOffset
 import java.util.UUID
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
- * Unit tests for [PurchasableLotQueryService], with the in-memory repository:
- * - each requested lot comes back with its event, sector, price and sales window;
- * - `eventPublished` follows the event's status;
+ * Unit tests for [PurchasableLotQueryService], with the in-memory repository and a fixed clock:
+ * - each requested lot comes back with its event, sector and price;
+ * - `onSale` is true only for a published event inside the lot's sales window, start included and end excluded;
  * - only the requested lots come back, even when their sector or event has others;
  * - lots of different events come back together;
  * - an unknown lot is absent, not an error.
@@ -25,13 +30,26 @@ import kotlin.test.assertTrue
  */
 class PurchasableLotQueryServiceTest {
 
+    private companion object {
+        /** Inside the default lot window of LotFixtures (2026-12-01 to 2026-12-10). */
+        val NOW: Instant = Instant.parse("2026-12-05T18:00:00Z")
+    }
+
     private val repository = InMemoryEventRepository()
-    private val service = PurchasableLotQueryService(repository)
+    private val service = serviceAt(NOW)
+
+    private fun serviceAt(now: Instant) = PurchasableLotQueryService(repository, Clock.fixed(now, ZoneOffset.UTC))
+
+    /** A published event with [lot] in its only sector. */
+    private fun savePublished(lot: Lot): Event = save(anEvent().apply {
+        addSector(aSector(lots = listOf(lot)))
+        publish()
+    })
 
     private fun save(event: Event): Event = event.also { repository.save(it) }
 
     @Test
-    fun `should return the lot with its event, sector, price and sales window`() {
+    fun `should return the lot with its event, sector and price`() {
         val lot = aLot(priceCents = 15_000)
         val sector = aSector(name = "Pista", lots = listOf(lot))
         val event = save(anEvent().apply { addSector(sector) })
@@ -44,10 +62,8 @@ class PurchasableLotQueryServiceTest {
                     lotId = lot.id,
                     sectorId = sector.id,
                     eventId = event.id,
-                    eventPublished = false,
                     priceCents = 15_000,
-                    salesStartsAt = LOT_STARTS_AT,
-                    salesEndsAt = LOT_ENDS_AT,
+                    onSale = false,
                 ),
             ),
             result,
@@ -55,16 +71,37 @@ class PurchasableLotQueryServiceTest {
     }
 
     @Test
-    fun `should mark the lot of a published event`() {
+    fun `should put the lot of a published event on sale inside its window`() {
         val lot = aLot()
-        save(anEvent().apply {
-            addSector(aSector(lots = listOf(lot)))
-            publish()
-        })
+        savePublished(lot)
 
-        val result = service.findLots(setOf(lot.id))
+        assertTrue(service.findLots(setOf(lot.id)).single().onSale)
+    }
 
-        assertTrue(result.single().eventPublished)
+    @Test
+    fun `should not put the lot of a draft event on sale`() {
+        val lot = aLot()
+        save(anEvent().apply { addSector(aSector(lots = listOf(lot))) })
+
+        assertFalse(service.findLots(setOf(lot.id)).single().onSale)
+    }
+
+    @Test
+    fun `should not put a lot on sale before its window`() {
+        val lot = aLot()
+        savePublished(lot)
+
+        assertFalse(serviceAt(LOT_STARTS_AT.minusSeconds(1)).findLots(setOf(lot.id)).single().onSale)
+    }
+
+    /** The window is [start, end), like Lot.isOnSaleAt. */
+    @Test
+    fun `should put a lot on sale at the start of its window but not at the end`() {
+        val lot = aLot()
+        savePublished(lot)
+
+        assertTrue(serviceAt(LOT_STARTS_AT).findLots(setOf(lot.id)).single().onSale)
+        assertFalse(serviceAt(LOT_ENDS_AT).findLots(setOf(lot.id)).single().onSale)
     }
 
     @Test
