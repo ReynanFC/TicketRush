@@ -8,6 +8,7 @@ import org.springframework.data.repository.findByIdOrNull
 import org.springframework.stereotype.Repository
 import org.springframework.transaction.annotation.Propagation
 import org.springframework.transaction.annotation.Transactional
+import java.time.Instant
 import java.util.UUID
 
 // Output adapter: implements the core's ReservationRepository port with JPA.
@@ -31,6 +32,13 @@ class JpaReservationRepository(
     @Transactional(propagation = Propagation.MANDATORY)
     override fun findByOrderIdForUpdate(orderId: UUID): List<Reservation> {
         return springDataRepository.findByOrderIdWithLock(orderId)
+            .map(InventoryPersistenceMapper::toDomain)
+    }
+
+    /** MANDATORY, like [findByOrderIdForUpdate]: SKIP LOCKED only means something inside a transaction. */
+    @Transactional(propagation = Propagation.MANDATORY)
+    override fun findDueForUpdate(now: Instant, limit: Int): List<Reservation> {
+        return springDataRepository.findDueWithSkipLocked(now, limit)
             .map(InventoryPersistenceMapper::toDomain)
     }
 

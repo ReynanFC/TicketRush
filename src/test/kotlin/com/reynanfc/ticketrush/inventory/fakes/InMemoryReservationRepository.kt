@@ -1,7 +1,9 @@
 package com.reynanfc.ticketrush.inventory.fakes
 
 import com.reynanfc.ticketrush.inventory.application.port.out.ReservationRepository
+import com.reynanfc.ticketrush.inventory.domain.enums.ReservationStatus
 import com.reynanfc.ticketrush.inventory.domain.model.Reservation
+import java.time.Instant
 import java.util.UUID
 
 // Fake adapter for the ReservationRepository port: keeps reservations in memory, no database.
@@ -22,6 +24,17 @@ class InMemoryReservationRepository : ReservationRepository {
 
     /** Test-only helper, not part of the port. */
     fun findByOrderId(orderId: UUID): List<Reservation> = findByOrderIdForUpdate(orderId)
+
+    /** Same filter, order and limit as the native query; no lock, so nothing is ever skipped. */
+    override fun findDueForUpdate(now: Instant, limit: Int): List<Reservation> =
+        reservations.values
+            .filter { it.status == ReservationStatus.PENDING && !it.expiresAt.isAfter(now) }
+            .sortedBy { it.expiresAt }
+            .take(limit)
+            .map { it.copy() }
+
+    /** Test-only helper, not part of the port. */
+    fun findAll(): List<Reservation> = reservations.values.map { it.copy() }
 
     override fun saveAll(reservations: List<Reservation>) {
         reservations.forEach { reservation -> save(reservation) }

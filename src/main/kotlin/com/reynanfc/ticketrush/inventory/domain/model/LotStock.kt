@@ -76,4 +76,21 @@ class LotStock(
             available += reservation.quantity
         }
     }
+
+    /**
+     * Gives the tickets of a due reservation back to the stock, because its time ran out (#36).
+     * Only a PENDING reservation gives them back; any other status is left as it is, so expiring twice,
+     * or expiring a reservation that was confirmed or released meanwhile, changes nothing.
+     *
+     * @throws IllegalArgumentException if the reservation belongs to another lot
+     */
+    fun expire(reservation: Reservation) {
+        require(reservation.lotId == lotId) {
+            "Reservation ${reservation.id} belongs to lot ${reservation.lotId}, not $lotId"
+        }
+
+        if (reservation.expire()) {
+            available += reservation.quantity
+        }
+    }
 }
