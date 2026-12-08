@@ -2,6 +2,7 @@ package com.reynanfc.ticketrush.order.fixtures
 
 import com.reynanfc.ticketrush.order.domain.model.Order
 import com.reynanfc.ticketrush.order.domain.model.PlacedItem
+import com.reynanfc.ticketrush.order.domain.state.OrderEvent
 import java.util.UUID
 
 /**
@@ -44,4 +45,10 @@ object OrderFixtures {
         userId: UUID = USER_ID,
         items: List<PlacedItem> = listOf(aPlacedItem()),
     ) = Order.place(userId = userId, items = items)
+
+    /** A new order whose tickets were held: AwaitingPayment, ready to be paid or cancelled. */
+    fun anOrderAwaitingPayment(
+        userId: UUID = USER_ID,
+        items: List<PlacedItem> = listOf(aPlacedItem()),
+    ) = anOrder(userId, items).apply { apply(OrderEvent.StockReserved) }
 }

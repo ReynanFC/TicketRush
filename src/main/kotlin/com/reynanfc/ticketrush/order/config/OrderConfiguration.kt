@@ -2,13 +2,20 @@ package com.reynanfc.ticketrush.order.config
 
 import com.reynanfc.ticketrush.catalog.api.query.PurchasableLotQuery
 import com.reynanfc.ticketrush.inventory.api.InventoryReservations
+import com.reynanfc.ticketrush.order.application.port.`in`.usecase.CancelOrderUseCase
 import com.reynanfc.ticketrush.order.application.port.`in`.usecase.CreateOrderUseCase
+import com.reynanfc.ticketrush.order.application.port.`in`.usecase.PayOrderUseCase
 import com.reynanfc.ticketrush.order.application.port.out.OrderRepository
 import com.reynanfc.ticketrush.order.application.port.out.TransactionRunner
+import com.reynanfc.ticketrush.order.application.service.CancelOrderService
 import com.reynanfc.ticketrush.order.application.service.CreateOrderService
+import com.reynanfc.ticketrush.order.application.service.OrderActionExecutor
+import com.reynanfc.ticketrush.order.application.service.PayOrderService
+import com.reynanfc.ticketrush.order.domain.model.Order
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import org.springframework.transaction.support.TransactionTemplate
+import java.util.UUID
 
 /**
  * Wires the order use cases into Spring, outside the core, so the services stay free of annotations.
@@ -38,4 +45,37 @@ class OrderConfiguration {
         orderTransactionRunner: TransactionRunner,
     ): CreateOrderUseCase =
         CreateOrderService(purchasableLotQuery, inventoryReservations, orderRepository, orderTransactionRunner)
+
+    @Bean
+    fun orderActionExecutor(inventoryReservations: InventoryReservations): OrderActionExecutor =
+        OrderActionExecutor(inventoryReservations)
+
+    /**
+     * One transaction around the whole use case, like the catalog's: the order's save and the inventory's
+     * confirm join it, so a refused confirmation also undoes the order's change.
+     */
+    @Bean
+    fun payOrderUseCase(
+        orderRepository: OrderRepository,
+        orderActionExecutor: OrderActionExecutor,
+        transactionTemplate: TransactionTemplate,
+    ): PayOrderUseCase {
+        val service = PayOrderService(orderRepository, orderActionExecutor)
+        return object : PayOrderUseCase {
+            override fun pay(orderId: UUID): Order = transactionTemplate.execute { service.pay(orderId) }!!
+        }
+    }
+
+    /** Same boundary as [payOrderUseCase]: the order's save and the inventory's release commit together. */
+    @Bean
+    fun cancelOrderUseCase(
+        orderRepository: OrderRepository,
+        orderActionExecutor: OrderActionExecutor,
+        transactionTemplate: TransactionTemplate,
+    ): CancelOrderUseCase {
+        val service = CancelOrderService(orderRepository, orderActionExecutor)
+        return object : CancelOrderUseCase {
+            override fun cancel(orderId: UUID): Order = transactionTemplate.execute { service.cancel(orderId) }!!
+        }
+    }
 }

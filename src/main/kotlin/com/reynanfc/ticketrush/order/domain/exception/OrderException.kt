@@ -5,4 +5,4 @@ package com.reynanfc.ticketrush.order.domain.exception
  *
  * Sealed: every subtype lives in this package, so a `when` over them is exhaustive.
  */
-sealed class OrderException(message: String) : RuntimeException(message)
+sealed class OrderException(message: String, cause: Throwable? = null) : RuntimeException(message, cause)
