@@ -177,4 +177,63 @@ class LotStockTest {
             assertEquals(97, stock.available)
         }
     }
+
+    @Nested
+    inner class Expire {
+
+        @Test
+        fun `should give the tickets back to the stock`() {
+            val stock = aLotStock(total = 100)
+            val reservation = stock.reserve(ORDER_ID, quantity = 3, expiresAt = EXPIRES_AT)
+
+            stock.expire(reservation)
+
+            assertEquals(100, stock.available)
+            assertEquals(ReservationStatus.EXPIRED, reservation.status)
+        }
+
+        @Test
+        fun `should give the tickets back only once when expired twice`() {
+            val stock = aLotStock(total = 100)
+            val reservation = stock.reserve(ORDER_ID, quantity = 3, expiresAt = EXPIRES_AT)
+
+            stock.expire(reservation)
+            stock.expire(reservation)
+
+            assertEquals(100, stock.available)
+        }
+
+        /** The buyer paid first: the reservation is the arbiter (ADR 0006), so the sale stands. */
+        @Test
+        fun `should leave a confirmed reservation sold`() {
+            val stock = aLotStock(total = 100, available = 97)
+            val reservation = aReservation(quantity = 3, status = ReservationStatus.CONFIRMED)
+
+            stock.expire(reservation)
+
+            assertEquals(97, stock.available)
+            assertEquals(ReservationStatus.CONFIRMED, reservation.status)
+        }
+
+        @Test
+        fun `should not give back the tickets of a released reservation again`() {
+            val stock = aLotStock(total = 100, available = 100)
+            val reservation = aReservation(quantity = 3, status = ReservationStatus.RELEASED)
+
+            stock.expire(reservation)
+
+            assertEquals(100, stock.available)
+            assertEquals(ReservationStatus.RELEASED, reservation.status)
+        }
+
+        @Test
+        fun `should reject a reservation from another lot`() {
+            val stock = aLotStock(total = 100, available = 97)
+            val reservation = aReservation(lotId = UUID.randomUUID(), quantity = 3)
+
+            assertFailsWith<IllegalArgumentException> { stock.expire(reservation) }
+            assertEquals(97, stock.available)
+            assertEquals(ReservationStatus.PENDING, reservation.status)
+        }
+    }
 }

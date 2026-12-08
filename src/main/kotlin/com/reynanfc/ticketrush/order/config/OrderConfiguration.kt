@@ -4,16 +4,20 @@ import com.reynanfc.ticketrush.catalog.api.query.PurchasableLotQuery
 import com.reynanfc.ticketrush.inventory.api.InventoryReservations
 import com.reynanfc.ticketrush.order.application.port.`in`.usecase.CancelOrderUseCase
 import com.reynanfc.ticketrush.order.application.port.`in`.usecase.CreateOrderUseCase
+import com.reynanfc.ticketrush.order.application.port.`in`.usecase.ExpireOrderUseCase
 import com.reynanfc.ticketrush.order.application.port.`in`.usecase.PayOrderUseCase
 import com.reynanfc.ticketrush.order.application.port.out.OrderRepository
 import com.reynanfc.ticketrush.order.application.port.out.TransactionRunner
 import com.reynanfc.ticketrush.order.application.service.CancelOrderService
 import com.reynanfc.ticketrush.order.application.service.CreateOrderService
+import com.reynanfc.ticketrush.order.application.service.ExpireOrderService
 import com.reynanfc.ticketrush.order.application.service.OrderActionExecutor
 import com.reynanfc.ticketrush.order.application.service.PayOrderService
 import com.reynanfc.ticketrush.order.domain.model.Order
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
+import org.springframework.transaction.PlatformTransactionManager
+import org.springframework.transaction.TransactionDefinition
 import org.springframework.transaction.support.TransactionTemplate
 import java.util.UUID
 
@@ -76,6 +80,28 @@ class OrderConfiguration {
         val service = CancelOrderService(orderRepository, orderActionExecutor)
         return object : CancelOrderUseCase {
             override fun cancel(orderId: UUID): Order = transactionTemplate.execute { service.cancel(orderId) }!!
+        }
+    }
+
+    /**
+     * REQUIRES_NEW, not the shared template's REQUIRED. The listener runs AFTER_COMMIT: the inventory's transaction
+     * already committed, but it is still bound to the thread. With REQUIRED the save would join it and never be
+     * committed, with no error at all. REQUIRES_NEW opens a real, separate transaction.
+     */
+    @Bean
+    fun expireOrderUseCase(
+        orderRepository: OrderRepository,
+        orderActionExecutor: OrderActionExecutor,
+        transactionManager: PlatformTransactionManager,
+    ): ExpireOrderUseCase {
+        val service = ExpireOrderService(orderRepository, orderActionExecutor)
+        val newTransaction = TransactionTemplate(transactionManager).apply {
+            propagationBehavior = TransactionDefinition.PROPAGATION_REQUIRES_NEW
+        }
+        return object : ExpireOrderUseCase {
+            override fun expire(orderId: UUID) {
+                newTransaction.executeWithoutResult { service.expire(orderId) }
+            }
         }
     }
 }

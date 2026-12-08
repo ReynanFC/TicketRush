@@ -4,21 +4,27 @@ import com.reynanfc.ticketrush.inventory.application.port.`in`.command.ConfirmRe
 import com.reynanfc.ticketrush.inventory.application.port.`in`.command.ReleaseReservationsCommand
 import com.reynanfc.ticketrush.inventory.application.port.`in`.usecase.ConfirmReservationsUseCase
 import com.reynanfc.ticketrush.inventory.application.port.`in`.usecase.CreateLotStocksUseCase
+import com.reynanfc.ticketrush.inventory.application.port.`in`.usecase.ExpireDueReservationsUseCase
 import com.reynanfc.ticketrush.inventory.application.port.`in`.usecase.ReleaseReservationsUseCase
 import com.reynanfc.ticketrush.inventory.application.port.`in`.usecase.ReserveTicketsUseCase
 import com.reynanfc.ticketrush.inventory.application.port.out.LotStockRepository
 import com.reynanfc.ticketrush.inventory.application.port.out.ReservationRepository
+import com.reynanfc.ticketrush.inventory.application.port.out.ReservationsExpiredNotifier
 import com.reynanfc.ticketrush.inventory.application.service.ConfirmReservationsService
 import com.reynanfc.ticketrush.inventory.application.service.CreateLotStocksService
+import com.reynanfc.ticketrush.inventory.application.service.ExpireDueReservationsService
 import com.reynanfc.ticketrush.inventory.application.service.ReleaseReservationsService
 import com.reynanfc.ticketrush.inventory.application.service.ReserveTicketsService
 import org.springframework.context.annotation.Bean
+import org.springframework.beans.factory.annotation.Value
 import org.springframework.context.annotation.Configuration
+import org.springframework.scheduling.annotation.EnableScheduling
 import org.springframework.transaction.support.TransactionTemplate
 import java.time.Clock
 
 // Wires the inventory use cases into Spring, outside the core, so the services stay free of annotations.
 @Configuration
+@EnableScheduling
 class InventoryConfiguration {
 
     @Bean
@@ -70,6 +76,31 @@ class InventoryConfiguration {
             override fun release(command: ReleaseReservationsCommand) {
                 transactionTemplate.executeWithoutResult { service.release(command) }
             }
+        }
+    }
+
+    /**
+     * One transaction per sweep (#36): the expirations, the stock and the notifications commit together.
+     * The order's listener runs AFTER_COMMIT, so it only sees an expiration that was really saved.
+     */
+    @Bean
+    fun expireDueReservationsUseCase(
+        reservationRepository: ReservationRepository,
+        lotStockRepository: LotStockRepository,
+        reservationsExpiredNotifier: ReservationsExpiredNotifier,
+        clock: Clock,
+        transactionTemplate: TransactionTemplate,
+        @Value("\${ticketrush.inventory.expiration.batch-size:100}") batchSize: Int,
+    ): ExpireDueReservationsUseCase {
+        val service = ExpireDueReservationsService(
+            reservationRepository,
+            lotStockRepository,
+            reservationsExpiredNotifier,
+            clock,
+            batchSize,
+        )
+        return object : ExpireDueReservationsUseCase {
+            override fun expireDue(): Int = transactionTemplate.execute { service.expireDue() }!!
         }
     }
 }
