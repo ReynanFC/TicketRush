@@ -12,10 +12,13 @@ import org.slf4j.LoggerFactory
 import java.util.UUID
 
 /**
- * Fake payment: load → apply(PaymentConfirmed) → run the actions (confirm) → save.
+ * Fake payment: load → apply(PaymentConfirmed) → save → run the actions (confirm).
+ *
+ * Saved **before** the inventory is called (#37): the save locks the order's row, so between two buyer commands the
+ * order's version decides, and the loser never reaches the reservations.
  *
  * Runs inside one transaction opened by the bean (see OrderConfiguration): if the inventory refuses the confirmation,
- * everything rolls back and the order stays AwaitingPayment.
+ * everything rolls back, the saved Paid included, and the order stays AwaitingPayment.
  */
 class PayOrderService(
     private val orderRepository: OrderRepository,
@@ -32,13 +35,12 @@ class PayOrderService(
             throw OrderTransitionNotAllowedException(orderId, order.state, OrderEvent.PaymentConfirmed)
         }
 
+        orderRepository.save(order)
         try {
             orderActionExecutor.execute(orderId, transition.actions)
         } catch (e: ReservationsNotConfirmableException) {
             throw PaymentTooLateException(orderId, e)
         }
-
-        orderRepository.save(order)
 
         log.info("Order paid: orderId={}, userId={}, totalCents={}", order.id, order.userId, order.totalCents)
 

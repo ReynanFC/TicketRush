@@ -4,8 +4,9 @@ import com.reynanfc.ticketrush.order.adapter.out.persistence.entity.OrderEntity
 import com.reynanfc.ticketrush.order.adapter.out.persistence.mapper.OrderPersistenceMapper
 import com.reynanfc.ticketrush.order.adapter.out.persistence.repository.SpringDataOrderRepository
 import com.reynanfc.ticketrush.order.application.port.out.OrderRepository
+import com.reynanfc.ticketrush.order.domain.exception.ConcurrentOrderUpdateException
 import com.reynanfc.ticketrush.order.domain.model.Order
-import jakarta.persistence.EntityManager
+import org.springframework.dao.OptimisticLockingFailureException
 import org.springframework.data.repository.findByIdOrNull
 import org.springframework.stereotype.Repository
 import org.springframework.transaction.annotation.Transactional
@@ -17,7 +18,6 @@ import java.util.UUID
 @Repository
 class JpaOrderRepository(
     private val springDataRepository: SpringDataOrderRepository,
-    private val entityManager: EntityManager,
 ) : OrderRepository {
 
     /**
@@ -26,12 +26,21 @@ class JpaOrderRepository(
      * No `OPTIMISTIC_FORCE_INCREMENT` (unlike `JpaEventRepository`): it would raise the version even when nothing
      * changed, such as after an ignored event, and turn a harmless save into a false conflict for a concurrent request.
      *
-     * The flush sends the UPDATE now, so a stale copy fails inside save(), as `OptimisticLockingFailureException`.
+     * `saveAndFlush` sends the UPDATE now, so a stale copy fails inside save() and the row stays locked until the
+     * transaction ends (#37: the order's version decides between pay and cancel).
+     *
+     * A stale copy can fail in two places: in the merge (the row was already newer when it was read here) or in the
+     * flush (a concurrent request committed while this UPDATE waited for the row). Both must go through the Spring Data
+     * proxy, which translates them into `OptimisticLockingFailureException`. A flush on the `EntityManager` would throw
+     * the raw `jakarta.persistence.OptimisticLockException` instead, and the catch below would miss it.
      */
     @Transactional
     override fun save(order: Order) {
-        springDataRepository.save(OrderPersistenceMapper.toEntity(order))
-        entityManager.flush()
+        try {
+            springDataRepository.saveAndFlush(OrderPersistenceMapper.toEntity(order))
+        } catch (e: OptimisticLockingFailureException) {
+            throw ConcurrentOrderUpdateException(order.id, e)
+        }
     }
 
     /** Maps inside the transaction: the items are lazy, and open-in-view is off. */

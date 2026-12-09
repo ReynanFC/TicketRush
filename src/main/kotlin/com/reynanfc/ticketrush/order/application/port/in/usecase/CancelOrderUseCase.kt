@@ -12,6 +12,8 @@ interface CancelOrderUseCase {
      * @throws com.reynanfc.ticketrush.order.domain.exception.OrderNotFoundException if there is no order [orderId]
      * @throws com.reynanfc.ticketrush.order.domain.exception.OrderTransitionNotAllowedException if the order is
      * not AwaitingPayment
+     * @throws com.reynanfc.ticketrush.order.domain.exception.ConcurrentOrderUpdateException if another request
+     * changed the order at the same time (#37)
      */
     fun cancel(orderId: UUID): Order
 }

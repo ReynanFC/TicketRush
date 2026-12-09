@@ -1,5 +1,6 @@
 package com.reynanfc.ticketrush.order.application.service
 
+import com.reynanfc.ticketrush.order.domain.exception.ConcurrentOrderUpdateException
 import com.reynanfc.ticketrush.order.domain.exception.OrderNotFoundException
 import com.reynanfc.ticketrush.order.domain.exception.OrderTransitionNotAllowedException
 import com.reynanfc.ticketrush.order.domain.state.Cancelled
@@ -18,7 +19,9 @@ import kotlin.test.assertTrue
 /**
  * Unit tests for [CancelOrderService], with fakes for the repository and the inventory:
  * - an order AwaitingPayment is saved Cancelled and its reservations are released;
- * - an unknown order, or one in another state, is an error and nothing is released.
+ * - an unknown order, or one in another state, is an error and nothing is released;
+ * - the order is saved **before** the inventory is called (#37): when another request changed it first, the save
+ *   fails and the reservations are never touched.
  */
 class CancelOrderServiceTest {
 
@@ -75,5 +78,15 @@ class CancelOrderServiceTest {
         assertFailsWith<OrderTransitionNotAllowedException> { service.cancel(order.id) }
 
         assertEquals(1, inventory.released.size)
+    }
+
+    @Test
+    fun `should not release anything when the order changed concurrently`() {
+        val order = anOrderAwaitingPayment().also(orderRepository::save)
+        orderRepository.failNextSaveWithConflict()
+
+        assertFailsWith<ConcurrentOrderUpdateException> { service.cancel(order.id) }
+
+        assertTrue(inventory.released.isEmpty())
     }
 }

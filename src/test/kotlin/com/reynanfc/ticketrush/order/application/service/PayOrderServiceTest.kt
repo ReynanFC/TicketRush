@@ -1,6 +1,7 @@
 package com.reynanfc.ticketrush.order.application.service
 
 import com.reynanfc.ticketrush.inventory.api.ReservationsNotConfirmableException
+import com.reynanfc.ticketrush.order.domain.exception.ConcurrentOrderUpdateException
 import com.reynanfc.ticketrush.order.domain.exception.OrderNotFoundException
 import com.reynanfc.ticketrush.order.domain.exception.OrderTransitionNotAllowedException
 import com.reynanfc.ticketrush.order.domain.exception.PaymentTooLateException
@@ -23,7 +24,9 @@ import kotlin.test.assertTrue
  * Unit tests for [PayOrderService], with fakes for the repository and the inventory:
  * - an order AwaitingPayment is saved Paid and its reservations are confirmed;
  * - an unknown order, or one in another state, is an error and nothing is confirmed;
- * - reservations the inventory already expired become [PaymentTooLateException].
+ * - reservations the inventory already expired become [PaymentTooLateException];
+ * - the order is saved **before** the inventory is called (#37): when another request changed it first, the save
+ *   fails and the reservations are never touched.
  *
  * The rollback of a refused payment needs a real transaction: see `PayAndCancelOrderIntegrationTest`.
  */
@@ -102,5 +105,15 @@ class PayOrderServiceTest {
 
         assertEquals(order.id, exception.orderId)
         assertIs<ReservationsNotConfirmableException>(exception.cause)
+    }
+
+    @Test
+    fun `should not confirm anything when the order changed concurrently`() {
+        val order = anOrderAwaitingPayment().also(orderRepository::save)
+        orderRepository.failNextSaveWithConflict()
+
+        assertFailsWith<ConcurrentOrderUpdateException> { service.pay(order.id) }
+
+        assertTrue(inventory.confirmed.isEmpty())
     }
 }

@@ -10,7 +10,10 @@ import org.slf4j.LoggerFactory
 import java.util.UUID
 
 /**
- * Cancellation by the buyer: load → apply(CancelRequested) → run the actions (release) → save.
+ * Cancellation by the buyer: load → apply(CancelRequested) → save → run the actions (release).
+ *
+ * Saved **before** the inventory is called, like [PayOrderService] (#37): a cancel that loses to a payment fails on
+ * the order's version and never tries to release a sold reservation.
  *
  * Runs inside one transaction opened by the bean (see OrderConfiguration).
  */
@@ -29,8 +32,8 @@ class CancelOrderService(
             throw OrderTransitionNotAllowedException(orderId, order.state, OrderEvent.CancelRequested)
         }
 
-        orderActionExecutor.execute(orderId, transition.actions)
         orderRepository.save(order)
+        orderActionExecutor.execute(orderId, transition.actions)
 
         log.info("Order cancelled: orderId={}, userId={}", order.id, order.userId)
 
