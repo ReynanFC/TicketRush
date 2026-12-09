@@ -16,6 +16,7 @@ import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest
 import org.springframework.boot.jdbc.test.autoconfigure.AutoConfigureTestDatabase
 import org.springframework.context.annotation.Import
+import com.reynanfc.ticketrush.order.domain.exception.ConcurrentOrderUpdateException
 import org.springframework.dao.OptimisticLockingFailureException
 import org.springframework.transaction.annotation.Propagation
 import org.springframework.transaction.annotation.Transactional
@@ -23,6 +24,7 @@ import java.util.UUID
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 
@@ -122,7 +124,11 @@ class JpaOrderRepositoryTest {
         repository.save(paying)
         cancelling.apply(OrderEvent.CancelRequested)
 
-        assertFailsWith<OptimisticLockingFailureException> { repository.save(cancelling) }
+        // Translated by the adapter (#37): the core only knows its own exception, with Spring's kept as the cause.
+        val exception = assertFailsWith<ConcurrentOrderUpdateException> { repository.save(cancelling) }
+
+        assertEquals(order.id, exception.orderId)
+        assertIs<OptimisticLockingFailureException>(exception.cause)
 
         assertEquals(Paid, assertNotNull(repository.findById(order.id)).state)
     }

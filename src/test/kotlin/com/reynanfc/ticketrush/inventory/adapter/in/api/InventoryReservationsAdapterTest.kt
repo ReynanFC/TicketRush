@@ -2,6 +2,7 @@ package com.reynanfc.ticketrush.inventory.adapter.`in`.api
 
 import com.reynanfc.ticketrush.inventory.api.InventoryReservations
 import com.reynanfc.ticketrush.inventory.api.ReservationsNotConfirmableException
+import com.reynanfc.ticketrush.inventory.api.ReservationsNotReleasableException
 import com.reynanfc.ticketrush.inventory.api.StockUnavailableException
 import com.reynanfc.ticketrush.inventory.application.service.ConfirmReservationsService
 import com.reynanfc.ticketrush.inventory.application.service.ReleaseReservationsService
@@ -104,5 +105,17 @@ class InventoryReservationsAdapterTest {
         adapter.release(ORDER_ID)
 
         assertEquals(100, available(LOT_ID))
+    }
+
+    @Test
+    fun `should turn releasing a sold reservation into the public exception`() {
+        lotStockRepository.save(aLotStock(lotId = LOT_ID, total = 100, available = 98))
+        reservationRepository.save(aReservation(lotId = LOT_ID, quantity = 2, status = ReservationStatus.CONFIRMED))
+
+        val exception = assertFailsWith<ReservationsNotReleasableException> { adapter.release(ORDER_ID) }
+
+        assertEquals(ORDER_ID, exception.orderId)
+        assertIs<InvalidReservationTransitionException>(exception.cause)
+        assertEquals(98, available(LOT_ID))
     }
 }

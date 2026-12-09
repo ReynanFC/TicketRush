@@ -32,6 +32,8 @@ interface InventoryReservations {
     /**
      * Gives the held tickets of [orderId] back to the stock. Reservations that already expired or were released
      * are left as they are, so releasing twice gives the tickets back only once.
+     *
+     * @throws ReservationsNotReleasableException if a reservation was already sold (CONFIRMED)
      */
     fun release(orderId: UUID)
 

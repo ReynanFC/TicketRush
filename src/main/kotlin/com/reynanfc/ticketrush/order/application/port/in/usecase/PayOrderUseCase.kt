@@ -13,7 +13,9 @@ interface PayOrderUseCase {
      * @throws com.reynanfc.ticketrush.order.domain.exception.OrderTransitionNotAllowedException if the order is
      * not AwaitingPayment
      * @throws com.reynanfc.ticketrush.order.domain.exception.PaymentTooLateException if the inventory already
-     * expired or released the reservations (the reservation is the arbiter, ADR 0006)
+     * expired the reservations (the reservation is the arbiter between paying and expiring, ADR 0006)
+     * @throws com.reynanfc.ticketrush.order.domain.exception.ConcurrentOrderUpdateException if another request
+     * changed the order at the same time (the order's version is the arbiter between buyer commands, #37)
      */
     fun pay(orderId: UUID): Order
 }

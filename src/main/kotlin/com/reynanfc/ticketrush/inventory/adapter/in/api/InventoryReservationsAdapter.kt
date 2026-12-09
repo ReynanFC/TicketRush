@@ -2,6 +2,7 @@ package com.reynanfc.ticketrush.inventory.adapter.`in`.api
 
 import com.reynanfc.ticketrush.inventory.api.InventoryReservations
 import com.reynanfc.ticketrush.inventory.api.ReservationsNotConfirmableException
+import com.reynanfc.ticketrush.inventory.api.ReservationsNotReleasableException
 import com.reynanfc.ticketrush.inventory.api.StockUnavailableException
 import com.reynanfc.ticketrush.inventory.application.port.`in`.command.ConfirmReservationsCommand
 import com.reynanfc.ticketrush.inventory.application.port.`in`.command.ReleaseReservationsCommand
@@ -50,6 +51,10 @@ class InventoryReservationsAdapter(
     }
 
     override fun release(orderId: UUID) {
-        releaseReservations.release(ReleaseReservationsCommand(orderId))
+        try {
+            releaseReservations.release(ReleaseReservationsCommand(orderId))
+        } catch (e: InvalidReservationTransitionException) {
+            throw ReservationsNotReleasableException(orderId, e)
+        }
     }
 }

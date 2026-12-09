@@ -11,7 +11,10 @@ interface OrderRepository {
     /**
      * Saves a new order or the new state of an existing one.
      *
-     * @throws org.springframework.dao.OptimisticLockingFailureException if the order changed since it was read
+     * Sends the change to the database right away, so in a transaction the order's row stays locked until it ends.
+     *
+     * @throws com.reynanfc.ticketrush.order.domain.exception.ConcurrentOrderUpdateException if the order changed
+     * since it was read
      */
     fun save(order: Order)
 
