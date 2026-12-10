@@ -5,12 +5,14 @@ import com.reynanfc.ticketrush.inventory.api.InventoryReservations
 import com.reynanfc.ticketrush.order.application.port.`in`.usecase.CancelOrderUseCase
 import com.reynanfc.ticketrush.order.application.port.`in`.usecase.CreateOrderUseCase
 import com.reynanfc.ticketrush.order.application.port.`in`.usecase.ExpireOrderUseCase
+import com.reynanfc.ticketrush.order.application.port.`in`.usecase.GetOrderUseCase
 import com.reynanfc.ticketrush.order.application.port.`in`.usecase.PayOrderUseCase
 import com.reynanfc.ticketrush.order.application.port.out.OrderRepository
 import com.reynanfc.ticketrush.order.application.port.out.TransactionRunner
 import com.reynanfc.ticketrush.order.application.service.CancelOrderService
 import com.reynanfc.ticketrush.order.application.service.CreateOrderService
 import com.reynanfc.ticketrush.order.application.service.ExpireOrderService
+import com.reynanfc.ticketrush.order.application.service.GetOrderService
 import com.reynanfc.ticketrush.order.application.service.OrderActionExecutor
 import com.reynanfc.ticketrush.order.application.service.PayOrderService
 import com.reynanfc.ticketrush.order.domain.model.Order
@@ -104,4 +106,8 @@ class OrderConfiguration {
             }
         }
     }
+
+    /** No TransactionTemplate: it only reads, and the repository's findById already runs in a read-only transaction. */
+    @Bean
+    fun getOrderUseCase(orderRepository: OrderRepository): GetOrderUseCase = GetOrderService(orderRepository)
 }

@@ -176,7 +176,10 @@ A documentação interativa da API fica em `http://localhost:8080/swagger-ui.htm
 | `POST` | `/events/{eventId}/sectors` | Adiciona um setor |
 | `POST` | `/events/{eventId}/sectors/{sectorId}/lots` | Adiciona um lote ao setor |
 | `POST` | `/events/{eventId}/publish` | Publica o evento e cria o estoque de cada lote |
-| `POST` | `/reservations` | Reserva ingressos de um ou mais lotes por 10 minutos *(provisório: no passo 4, o pedido assume)* |
+| `POST` | `/orders` | Cria o pedido e segura os ingressos por 10 minutos (`AWAITING_PAYMENT`), ou registra `REJECTED` sem estoque |
+| `GET` | `/orders/{orderId}` | Consulta o pedido |
+| `POST` | `/orders/{orderId}/pay` | Pagamento fake: `PAID` e confirma as reservas |
+| `POST` | `/orders/{orderId}/cancel` | Cancela antes de pagar: `CANCELLED` e devolve os ingressos |
 
 Os erros seguem um formato único (`timestamp`, `status`, `error`, `message`, `path`), e os de validação listam todos os campos inválidos de uma vez.
 

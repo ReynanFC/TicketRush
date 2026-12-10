@@ -20,7 +20,7 @@ import org.springframework.web.method.annotation.MethodArgumentTypeMismatchExcep
 import tools.jackson.core.JacksonException
 
 // Errors that mean the same thing in every module: invalid input and unexpected failures.
-// Each module has its own advice for its business errors (CatalogExceptionHandler, InventoryExceptionHandler).
+// Each module has its own advice for its business errors (CatalogExceptionHandler, OrderExceptionHandler).
 // Spring asks the advices in @Order and uses the first one that has a handler for the exception. This one has the
 // catch-all for Exception, so it must be asked last: otherwise it would answer 500 before the module's advice runs.
 @Order(Ordered.LOWEST_PRECEDENCE)
