@@ -2,7 +2,9 @@ package com.reynanfc.ticketrush.order.adapter.`in`.web.exception
 
 import com.reynanfc.ticketrush.order.adapter.`in`.web.OrderController
 import com.reynanfc.ticketrush.order.domain.exception.ConcurrentOrderUpdateException
+import com.reynanfc.ticketrush.order.domain.exception.DuplicateIdempotencyKeyException
 import com.reynanfc.ticketrush.order.domain.exception.DuplicateSectorException
+import com.reynanfc.ticketrush.order.domain.exception.IdempotencyKeyReusedException
 import com.reynanfc.ticketrush.order.domain.exception.ItemsFromDifferentEventsException
 import com.reynanfc.ticketrush.order.domain.exception.LotNotOnSaleException
 import com.reynanfc.ticketrush.order.domain.exception.OrderException
@@ -38,8 +40,11 @@ class OrderExceptionHandler {
      * gets a status here.
      *
      * 404 for an order that does not exist; 422 for a request that breaks a rule of the order (ADR 0005) or points to
-     * lots that cannot be bought; 409 for a request that clashes with the order's current state or with another
-     * request (wrong state, too late, concurrent change).
+     * lots that cannot be bought, or that reuses an Idempotency-Key for other items; 409 for a request that clashes
+     * with the order's current state or with another request (wrong state, too late, concurrent change).
+     *
+     * DuplicateIdempotencyKeyException is handled inside CreateOrderService and should never get here. If it does,
+     * it still means "another request with this key won", so 409 rather than a 500.
      */
     @ExceptionHandler(OrderException::class)
     fun handleOrder(ex: OrderException, request: HttpServletRequest): ResponseEntity<ErrorResponseDTO> {
@@ -49,10 +54,12 @@ class OrderExceptionHandler {
             is ItemsFromDifferentEventsException,
             is DuplicateSectorException,
             is UnknownLotsException,
-            is LotNotOnSaleException -> HttpStatus.UNPROCESSABLE_CONTENT
+            is LotNotOnSaleException,
+            is IdempotencyKeyReusedException -> HttpStatus.UNPROCESSABLE_CONTENT
             is OrderTransitionNotAllowedException,
             is PaymentTooLateException,
-            is ConcurrentOrderUpdateException -> HttpStatus.CONFLICT
+            is ConcurrentOrderUpdateException,
+            is DuplicateIdempotencyKeyException -> HttpStatus.CONFLICT
         }
         log.warn("Request rejected: {} {} -> {} {}: {}", request.method, request.requestURI, status.value(), ex.javaClass.simpleName, ex.message)
         return error(status, ex.message.orEmpty(), request)

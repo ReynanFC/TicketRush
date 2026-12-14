@@ -36,7 +36,9 @@ import kotlin.test.assertNotNull
  * facade, the order's repository and real transactions. They prove that:
  * - a published lot with stock gives a saved AwaitingPayment order, with its tickets out of the stock;
  * - a lot without enough stock gives a saved REJECTED order, and the stock and reservations are untouched:
- *   the first transaction rolled back, and the second one recorded the rejection.
+ *   the first transaction rolled back, and the second one recorded the rejection;
+ * - a retry with the same Idempotency-Key (#39) returns the same order and holds nothing again. The race between two
+ *   requests with the same key is in `OrderConcurrencyTest`.
  *
  * The lot's sales window is set around the real clock, because the beans use Clock.systemUTC().
  */
@@ -106,5 +108,19 @@ class CreateOrderIntegrationTest {
         assertEquals(Rejected, assertNotNull(orderRepository.findById(order.id)).state)
         assertEquals(2, available(lotId))
         assertEquals(0, springDataReservationRepository.count())
+    }
+
+    @Test
+    fun `should return the same order and hold the tickets once on a retry with the same key`() {
+        val lotId = aLotOnSale(quantity = 100)
+        val command = aCreateOrderCommand(items = listOf(anItem(lotId = lotId, quantity = 3)), idempotencyKey = UUID.randomUUID())
+
+        val first = createOrder.create(command)
+        val retry = createOrder.create(command)
+
+        assertEquals(first.id, retry.id)
+        assertEquals(1, springDataOrderRepository.count())
+        assertEquals(97, available(lotId))
+        assertEquals(1, springDataReservationRepository.count())
     }
 }

@@ -5,6 +5,8 @@ import com.reynanfc.ticketrush.order.adapter.`in`.web.dto.response.OrderResponse
 import com.reynanfc.ticketrush.shared.adapter.`in`.web.dto.error.ErrorResponseDTO
 import com.reynanfc.ticketrush.shared.adapter.`in`.web.dto.error.ValidationErrorResponseDTO
 import io.swagger.v3.oas.annotations.Operation
+import io.swagger.v3.oas.annotations.Parameter
+import io.swagger.v3.oas.annotations.enums.ParameterIn
 import io.swagger.v3.oas.annotations.headers.Header
 import io.swagger.v3.oas.annotations.media.Content
 import io.swagger.v3.oas.annotations.media.Schema
@@ -29,17 +31,26 @@ Looks up the lots in the catalog, checks the rules of the order and holds the ti
 - Enough tickets: the order is **AWAITING_PAYMENT**. Pay it before the 10 minutes, or it becomes **EXPIRED**.
 - Not enough tickets in a lot: the order is still created, as **REJECTED**, and nothing is held.
 
-The prices come from the catalog, never from the request.""",
+The prices come from the catalog, never from the request.
+
+**Idempotency-Key**: generate one UUID per purchase and send it again on every retry (double click, timeout). The
+same key with the same items returns the order it already created, as it is now, and holds nothing again. The same
+key with other items is refused (422).""",
     )
-    @ApiResponse(responseCode = "201", description = "Order created: AWAITING_PAYMENT, or REJECTED for lack of tickets. Location points to it.")
+    @ApiResponse(
+        responseCode = "201",
+        description = "Order created: AWAITING_PAYMENT, or REJECTED for lack of tickets. Location points to it. " +
+            "A retry with the same Idempotency-Key gets the same order.",
+    )
     @ApiResponse(
         responseCode = "400",
-        description = "Invalid body: no items, quantity below 1 or malformed JSON.",
+        description = "Invalid body (no items, quantity below 1, malformed JSON), or Idempotency-Key missing or not a UUID.",
         content = [Content(mediaType = JSON, schema = Schema(implementation = ValidationErrorResponseDTO::class))],
     )
     @ApiResponse(
         responseCode = "422",
-        description = "A lot does not exist or is not on sale, items from more than one event, the same sector twice, or more than 4 tickets.",
+        description = "A lot does not exist or is not on sale, items from more than one event, the same sector twice, " +
+            "more than 4 tickets, or an Idempotency-Key already used for an order with other items.",
         content = [Content(mediaType = JSON, schema = Schema(implementation = ErrorResponseDTO::class))],
     )
     @ApiResponse(
@@ -48,7 +59,17 @@ The prices come from the catalog, never from the request.""",
         headers = [Header(name = "Retry-After", description = "Seconds to wait before trying again.")],
         content = [Content(mediaType = JSON, schema = Schema(implementation = ErrorResponseDTO::class))],
     )
-    fun create(request: CreateOrderRequestDTO): ResponseEntity<OrderResponseDTO>
+    fun create(
+        request: CreateOrderRequestDTO,
+        @Parameter(
+            name = "Idempotency-Key",
+            `in` = ParameterIn.HEADER,
+            required = true,
+            description = "One UUID per purchase, the same on every retry of it.",
+            example = "7c2b1e4a-3f5d-4c8e-9a1b-2d3e4f5a6b7c",
+        )
+        idempotencyKey: UUID,
+    ): ResponseEntity<OrderResponseDTO>
 
     @Operation(summary = "Get an order", description = "The order as it is now, including its status.")
     @ApiResponse(responseCode = "200", description = "The order.")

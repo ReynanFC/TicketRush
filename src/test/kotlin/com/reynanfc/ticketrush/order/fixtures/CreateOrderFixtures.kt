@@ -33,10 +33,15 @@ object CreateOrderFixtures {
     fun anOtherPurchasableLot(priceCents: Long = 40_000) =
         aPurchasableLot(lotId = OTHER_LOT_ID, sectorId = OTHER_SECTOR_ID, priceCents = priceCents)
 
+    /**
+     * A random key by default: every call is a new purchase, as when the buyer opens the checkout again. A test about
+     * retries (#39) passes the same key to both calls.
+     */
     fun aCreateOrderCommand(
         userId: UUID = USER_ID,
         items: List<CreateOrderCommand.Item> = listOf(anItem()),
-    ) = CreateOrderCommand(userId = userId, items = items)
+        idempotencyKey: UUID = UUID.randomUUID(),
+    ) = CreateOrderCommand(userId = userId, idempotencyKey = idempotencyKey, items = items)
 
     fun anItem(
         lotId: UUID = LOT_ID,

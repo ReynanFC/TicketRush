@@ -14,6 +14,7 @@ import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.PathVariable
 import org.springframework.web.bind.annotation.PostMapping
 import org.springframework.web.bind.annotation.RequestBody
+import org.springframework.web.bind.annotation.RequestHeader
 import org.springframework.web.bind.annotation.RequestMapping
 import org.springframework.web.bind.annotation.RestController
 import org.springframework.web.servlet.support.ServletUriComponentsBuilder
@@ -34,10 +35,19 @@ class OrderController(
     private val cancelOrderUseCase: CancelOrderUseCase,
 ) : OrderControllerDocs {
 
-    /** 201 with Location even for a REJECTED order: the order was created and recorded, only without tickets. */
+    /**
+     * 201 with Location even for a REJECTED order: the order was created and recorded, only without tickets.
+     *
+     * A replay (same Idempotency-Key, same items) also answers 201 with the same order: the client gets the response
+     * the first request would have given, so a retry looks exactly like a first try (#39).
+     * A missing header is a 400 from Spring, and a key that is not a UUID is a 400 from GlobalExceptionHandler.
+     */
     @PostMapping
-    override fun create(@Valid @RequestBody request: CreateOrderRequestDTO): ResponseEntity<OrderResponseDTO> {
-        val order = createOrderUseCase.create(OrderWebMapper.toCommand(request))
+    override fun create(
+        @Valid @RequestBody request: CreateOrderRequestDTO,
+        @RequestHeader(IDEMPOTENCY_KEY_HEADER) idempotencyKey: UUID,
+    ): ResponseEntity<OrderResponseDTO> {
+        val order = createOrderUseCase.create(OrderWebMapper.toCommand(request, idempotencyKey))
         return ResponseEntity.created(locationOf(order.id)).body(OrderWebMapper.toResponse(order))
     }
 
@@ -62,4 +72,9 @@ class OrderController(
             .path("/{id}")
             .buildAndExpand(id)
             .toUri()
+
+    companion object {
+        /** The name used by Stripe and by the IETF draft "The Idempotency-Key HTTP Header Field". */
+        const val IDEMPOTENCY_KEY_HEADER = "Idempotency-Key"
+    }
 }

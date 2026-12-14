@@ -17,6 +17,7 @@ import java.util.UUID
  */
 class Order private constructor(
     val id: UUID,
+    val idempotencyKey: UUID,
     val userId: UUID,
     val eventId: UUID,
     val items: List<OrderItem>,
@@ -46,7 +47,7 @@ class Order private constructor(
          * @throws DuplicateSectorException if a sector appears twice
          * @throws TooManyTicketsException if the quantities add up to more than [MAX_TICKETS]
          */
-        fun place(userId: UUID, items: List<PlacedItem>): Order {
+        fun place(userId: UUID, items: List<PlacedItem>, idempotencyKey: UUID): Order {
             require(items.isNotEmpty()) { "Items must not be empty" }
 
             val eventIds = items.map { it.eventId }.toSet()
@@ -67,6 +68,7 @@ class Order private constructor(
                 userId = userId,
                 eventId = eventIds.first(),
                 items = items.map { it.toOrderItem() },
+                idempotencyKey = idempotencyKey,
             )
         }
 
@@ -78,6 +80,7 @@ class Order private constructor(
          */
         fun restore(
             id: UUID,
+            idempotencyKey: UUID,
             userId: UUID,
             eventId: UUID,
             items: List<OrderItem>,
@@ -89,6 +92,7 @@ class Order private constructor(
                 userId = userId,
                 eventId = eventId,
                 items = items,
+                idempotencyKey = idempotencyKey,
             ).apply {
                 this.state = state
                 this.version = version
@@ -107,5 +111,19 @@ class Order private constructor(
         state = transition.next
 
         return transition
+    }
+
+    /**
+     * Whether [requested] asks for the same lots in the same quantities as this order, in any order (#39).
+     *
+     * Takes plain `lotId to quantity` pairs, not the use case's command: the domain does not know the application
+     * layer. The size check catches a request with fewer or more items; the sets ignore the order of the items.
+     */
+    fun hasSameItemsAs(requested: List<Pair<UUID, Int>>): Boolean {
+        if (items.size != requested.size) return false
+
+        val existingPairs = items.map { it.lotId to it.quantity }.toSet()
+
+        return existingPairs == requested.toSet()
     }
 }

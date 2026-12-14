@@ -8,6 +8,8 @@ import com.reynanfc.ticketrush.order.application.port.`in`.command.CreateOrderCo
 import com.reynanfc.ticketrush.order.application.port.`in`.usecase.CreateOrderUseCase
 import com.reynanfc.ticketrush.order.application.port.out.OrderRepository
 import com.reynanfc.ticketrush.order.application.port.out.TransactionRunner
+import com.reynanfc.ticketrush.order.domain.exception.DuplicateIdempotencyKeyException
+import com.reynanfc.ticketrush.order.domain.exception.IdempotencyKeyReusedException
 import com.reynanfc.ticketrush.order.domain.exception.LotNotOnSaleException
 import com.reynanfc.ticketrush.order.domain.exception.UnknownLotsException
 import com.reynanfc.ticketrush.order.domain.model.Order
@@ -25,6 +27,10 @@ import java.util.UUID
  * 2. only then, apply(StockRejected) → save, in a fresh transaction: the REJECTED order is recorded (ADR 0006).
  *
  * The catalog lookup and the checks run before both: a lot that is unknown or not on sale saves nothing.
+ *
+ * Idempotency (#39): one order per (userId, idempotencyKey). A key already used returns its order before anything
+ * else runs. Two requests with the same key at the same time both miss that find; the unique constraint lets only
+ * one save, and the other catches [DuplicateIdempotencyKeyException] and returns the winner's order.
  */
 class CreateOrderService(
     private val purchasableLotQuery: PurchasableLotQuery,
@@ -34,19 +40,55 @@ class CreateOrderService(
 ) : CreateOrderUseCase {
 
     override fun create(command: CreateOrderCommand): Order {
-        log.debug("Creating order: userId={}, items={}", command.userId, command.items)
+        log.debug(
+            "Creating order: userId={}, idempotencyKey={}, items={}",
+            command.userId, command.idempotencyKey, command.items,
+        )
+
+        findByIdempotencyKey(command)?.let { return replay(it, command) }
 
         val lotsById = findLotsOnSale(command)
-        val order = Order.place(command.userId, toPlacedItems(command, lotsById))
+        val order = Order.place(command.userId, toPlacedItems(command, lotsById), command.idempotencyKey)
 
         try {
-            reserveAndSave(order)
-        } catch (e: StockUnavailableException) {
-            // Outside the first transaction on purpose: it already rolled back, so the rejection needs a new one.
-            rejectAndSave(order, e)
+            try {
+                reserveAndSave(order)
+            } catch (e: StockUnavailableException) {
+                rejectAndSave(order, e)
+            }
+        } catch (e: DuplicateIdempotencyKeyException) {
+            log.info("Lost the race to a twin request: userId={}, idempotencyKey={}", e.userId, e.idempotencyKey)
+
+            val twin = checkNotNull(findByIdempotencyKey(command)) {
+                "Order with idempotencyKey=${command.idempotencyKey} not found after a duplicate key violation"
+            }
+
+            return replay(twin, command)
         }
 
         return order
+    }
+
+    private fun findByIdempotencyKey(command: CreateOrderCommand): Order? =
+        orderRepository.findByUserIdAndIdempotencyKey(command.userId, command.idempotencyKey)
+
+    /**
+     * Answers a repeated request with the order the key already created, as it is now (it may be PAID or EXPIRED
+     * by then). Nothing is reserved or saved again.
+     *
+     * @throws IdempotencyKeyReusedException if the key comes back with other items
+     */
+    private fun replay(existing: Order, command: CreateOrderCommand): Order {
+        val requested = command.items.map { it.lotId to it.quantity }
+        if (!existing.hasSameItemsAs(requested)) {
+            throw IdempotencyKeyReusedException(idempotencyKey = existing.idempotencyKey, orderId = existing.id)
+        }
+
+        log.info(
+            "Idempotent replay: orderId={}, idempotencyKey={}, state={}",
+            existing.id, existing.idempotencyKey, existing.state,
+        )
+        return existing
     }
 
     /**

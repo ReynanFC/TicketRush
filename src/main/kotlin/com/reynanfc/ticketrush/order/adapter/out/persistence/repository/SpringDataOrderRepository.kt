@@ -7,4 +7,7 @@ import java.util.UUID
 /**
  * Spring Data's repository, used only inside this adapter. The core never sees it.
  */
-interface SpringDataOrderRepository : JpaRepository<OrderEntity, UUID>
+interface SpringDataOrderRepository : JpaRepository<OrderEntity, UUID>{
+
+    fun findByUserIdAndIdempotencyKey(userId: UUID, idempotencyKey: UUID): OrderEntity?
+}
