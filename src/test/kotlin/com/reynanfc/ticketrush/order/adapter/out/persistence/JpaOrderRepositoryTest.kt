@@ -7,6 +7,7 @@ import com.reynanfc.ticketrush.order.domain.state.Created
 import com.reynanfc.ticketrush.order.domain.state.OrderEvent
 import com.reynanfc.ticketrush.order.domain.state.Paid
 import com.reynanfc.ticketrush.order.fixtures.OrderFixtures.EVENT_ID
+import com.reynanfc.ticketrush.order.fixtures.OrderFixtures.IDEMPOTENCY_KEY
 import com.reynanfc.ticketrush.order.fixtures.OrderFixtures.USER_ID
 import com.reynanfc.ticketrush.order.fixtures.OrderFixtures.aPlacedItem
 import com.reynanfc.ticketrush.order.fixtures.OrderFixtures.anOrder
@@ -17,6 +18,8 @@ import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest
 import org.springframework.boot.jdbc.test.autoconfigure.AutoConfigureTestDatabase
 import org.springframework.context.annotation.Import
 import com.reynanfc.ticketrush.order.domain.exception.ConcurrentOrderUpdateException
+import com.reynanfc.ticketrush.order.domain.exception.DuplicateIdempotencyKeyException
+import org.springframework.dao.DataIntegrityViolationException
 import org.springframework.dao.OptimisticLockingFailureException
 import org.springframework.transaction.annotation.Propagation
 import org.springframework.transaction.annotation.Transactional
@@ -29,12 +32,14 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 
 /**
- * Integration tests for [JpaOrderRepository] against a real Postgres (Testcontainers) with V4 applied by Flyway.
+ * Integration tests for [JpaOrderRepository] against a real Postgres (Testcontainers) with the migrations applied by Flyway.
  *
  * Same setup as `JpaEventRepositoryTest`: no test transaction, so every call hits the database. They prove that:
  * - a new order comes back with its items, prices and state;
  * - a later state (after `apply`) is saved and restored, not replayed from `Created`;
- * - a stale copy cannot overwrite a newer one (optimistic lock): the pay × cancel race.
+ * - a stale copy cannot overwrite a newer one (optimistic lock): the pay × cancel race;
+ * - one order per (userId, idempotencyKey) (#39): the unique constraint of V6 becomes the core's
+ *   DuplicateIdempotencyKeyException, and an order is found by its buyer and key.
  *
  * The text of each state in the status column is tested in `OrderPersistenceMapperTest`, without a database.
  */
@@ -146,5 +151,48 @@ class JpaOrderRepositoryTest {
         }
 
         assertEquals(Paid, assertNotNull(repository.findById(order.id)).state)
+    }
+
+    @Test
+    fun `should find an order by its buyer and Idempotency-Key`() {
+        val order = anOrder(idempotencyKey = IDEMPOTENCY_KEY)
+        repository.save(order)
+
+        val found = assertNotNull(repository.findByUserIdAndIdempotencyKey(USER_ID, IDEMPOTENCY_KEY))
+
+        assertEquals(order.id, found.id)
+        assertEquals(IDEMPOTENCY_KEY, found.idempotencyKey)
+        assertEquals(order.items.toSet(), found.items.toSet())
+    }
+
+    /** The key belongs to the buyer: another buyer's lookup with the same key finds nothing. */
+    @Test
+    fun `should not find the order of another buyer with the same key`() {
+        repository.save(anOrder(idempotencyKey = IDEMPOTENCY_KEY))
+
+        assertNull(repository.findByUserIdAndIdempotencyKey(UUID.randomUUID(), IDEMPOTENCY_KEY))
+    }
+
+    /** The twin request that lost the race: its INSERT breaks the unique constraint of V6. */
+    @Test
+    fun `should reject a second order of the same buyer with the same key`() {
+        repository.save(anOrder(idempotencyKey = IDEMPOTENCY_KEY))
+        val twin = anOrder(idempotencyKey = IDEMPOTENCY_KEY)
+
+        // Translated by the adapter: the core only knows its own exception, with Spring's kept as the cause.
+        val exception = assertFailsWith<DuplicateIdempotencyKeyException> { repository.save(twin) }
+
+        assertEquals(USER_ID, exception.userId)
+        assertEquals(IDEMPOTENCY_KEY, exception.idempotencyKey)
+        assertIs<DataIntegrityViolationException>(exception.cause)
+        assertEquals(1, springDataRepository.count())
+    }
+
+    @Test
+    fun `should accept the same key for another buyer`() {
+        repository.save(anOrder(userId = USER_ID, idempotencyKey = IDEMPOTENCY_KEY))
+        repository.save(anOrder(userId = UUID.randomUUID(), idempotencyKey = IDEMPOTENCY_KEY))
+
+        assertEquals(2, springDataRepository.count())
     }
 }

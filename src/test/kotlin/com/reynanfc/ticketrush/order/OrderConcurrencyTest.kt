@@ -57,7 +57,9 @@ import kotlin.test.fail
  * - **pay × expire**: exactly one wins; the reservation decides. Never Paid with an EXPIRED reservation, never tickets
  *   given back for a CONFIRMED one;
  * - **sweep × cancel** of the same order, and **sweeps × new orders** on the same lots: no deadlock, and every ticket is
- *   counted exactly once (available = total - PENDING - CONFIRMED).
+ *   counted exactly once (available = total - PENDING - CONFIRMED);
+ * - **same Idempotency-Key at the same time** (#39): one order, its tickets held once, and every request answered with
+ *   it. The unique constraint is the arbiter; the losers roll back their reservations.
  *
  * A race does not happen the same way every run, so the two-request races are repeated. A broken implementation may
  * pass a run by luck; a correct one never fails.
@@ -251,6 +253,31 @@ class OrderConcurrencyTest {
             assertEquals(ReservationStatus.EXPIRED, reservation.status)
             assertEquals(100, available(lots.first))
         }
+    }
+
+    // ---------------------------------------------------------------------------------------------------------------
+    // Same Idempotency-Key at the same time: the unique constraint is the arbiter (#39)
+    // ---------------------------------------------------------------------------------------------------------------
+
+    /**
+     * A double click, or a client that retries before the first answer: every request misses the lookup by key, so
+     * all of them reserve. Only one INSERT passes the unique constraint; the others roll back together with their
+     * reservations and answer with the winner's order. No request may fail.
+     */
+    @RepeatedTest(10)
+    fun `same Idempotency-Key at the same time - one order and the tickets held once`() {
+        val lots = twoLotsOnSale(quantity = 100)
+        val command = aCreateOrderCommand(items = listOf(anItem(lotId = lots.first, quantity = 2)), idempotencyKey = UUID.randomUUID())
+
+        val orderIds = java.util.concurrent.ConcurrentHashMap.newKeySet<UUID>()
+        race(*Array(5) { index -> Racer("request-$index") { orderIds += createOrder.create(command).id } })
+
+        val orderId = orderIds.single()
+        assertEquals(1, springDataOrderRepository.count())
+        assertEquals(AwaitingPayment, orderState(orderId))
+        assertEquals(1, reservationsOf(orderId).size)
+        assertEquals(1, springDataReservationRepository.count(), "the losers' reservations must be rolled back")
+        assertEquals(98, available(lots.first))
     }
 
     // ---------------------------------------------------------------------------------------------------------------

@@ -21,6 +21,9 @@ object OrderFixtures {
     val OTHER_SECTOR_ID: UUID = UUID.fromString("00000000-0000-0000-0000-00000000b002")
     val OTHER_LOT_ID: UUID = UUID.fromString("00000000-0000-0000-0000-00000000a002")
 
+    /** A known Idempotency-Key, for the tests that send it twice or expect it in a command. */
+    val IDEMPOTENCY_KEY: UUID = UUID.fromString("00000000-0000-0000-0000-00000000c001")
+
     fun aPlacedItem(
         eventId: UUID = EVENT_ID,
         sectorId: UUID = SECTOR_ID,
@@ -40,15 +43,20 @@ object OrderFixtures {
         unitPriceCents: Long = 40000,
     ) = aPlacedItem(sectorId = OTHER_SECTOR_ID, lotId = OTHER_LOT_ID, quantity = quantity, unitPriceCents = unitPriceCents)
 
-    /** A new order, in Created. */
+    /**
+     * A new order, in Created. A random key by default: each order is another purchase, so a test can save several
+     * orders of the same buyer without hitting the unique (userId, idempotencyKey).
+     */
     fun anOrder(
         userId: UUID = USER_ID,
         items: List<PlacedItem> = listOf(aPlacedItem()),
-    ) = Order.place(userId = userId, items = items)
+        idempotencyKey: UUID = UUID.randomUUID(),
+    ) = Order.place(userId = userId, items = items, idempotencyKey = idempotencyKey)
 
     /** A new order whose tickets were held: AwaitingPayment, ready to be paid or cancelled. */
     fun anOrderAwaitingPayment(
         userId: UUID = USER_ID,
         items: List<PlacedItem> = listOf(aPlacedItem()),
-    ) = anOrder(userId, items).apply { apply(OrderEvent.StockReserved) }
+        idempotencyKey: UUID = UUID.randomUUID(),
+    ) = anOrder(userId, items, idempotencyKey).apply { apply(OrderEvent.StockReserved) }
 }

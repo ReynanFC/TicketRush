@@ -56,7 +56,7 @@ class GlobalExceptionHandler {
         return validationError(listOf(fieldError), request)
     }
 
-    // A path variable has the wrong type, e.g. /events/abc instead of a UUID.
+    // A path variable or a header has the wrong type, e.g. /events/abc or "Idempotency-Key: abc" instead of a UUID.
     @ExceptionHandler(MethodArgumentTypeMismatchException::class)
     fun handleTypeMismatch(
         ex: MethodArgumentTypeMismatchException,

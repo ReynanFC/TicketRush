@@ -10,6 +10,7 @@ import java.util.UUID
  */
 data class CreateOrderCommand(
     val userId: UUID,
+    val idempotencyKey: UUID,
     val items: List<Item>,
 ) {
     data class Item(

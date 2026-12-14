@@ -13,6 +13,7 @@ import com.reynanfc.ticketrush.order.domain.state.Expired
 import com.reynanfc.ticketrush.order.domain.state.OrderState
 import com.reynanfc.ticketrush.order.domain.state.Paid
 import com.reynanfc.ticketrush.order.domain.state.Rejected
+import java.util.UUID
 
 /**
  * Translates between the API's shape and the core: request DTO → command on the way in, domain → response DTO on the
@@ -20,8 +21,10 @@ import com.reynanfc.ticketrush.order.domain.state.Rejected
  */
 object OrderWebMapper {
 
-    fun toCommand(request: CreateOrderRequestDTO) = CreateOrderCommand(
+    /** The key comes from the Idempotency-Key header, not from the body: it is about the delivery, not the purchase. */
+    fun toCommand(request: CreateOrderRequestDTO, idempotencyKey: UUID) = CreateOrderCommand(
         userId = request.userId,
+        idempotencyKey = idempotencyKey,
         items = request.items.map { CreateOrderCommand.Item(lotId = it.lotId, quantity = it.quantity) },
     )
 

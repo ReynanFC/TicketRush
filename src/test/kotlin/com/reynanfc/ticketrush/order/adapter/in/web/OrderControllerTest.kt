@@ -6,6 +6,7 @@ import com.reynanfc.ticketrush.order.application.port.`in`.usecase.GetOrderUseCa
 import com.reynanfc.ticketrush.order.application.port.`in`.usecase.PayOrderUseCase
 import com.reynanfc.ticketrush.order.domain.exception.ConcurrentOrderUpdateException
 import com.reynanfc.ticketrush.order.domain.exception.DuplicateSectorException
+import com.reynanfc.ticketrush.order.domain.exception.IdempotencyKeyReusedException
 import com.reynanfc.ticketrush.order.domain.exception.ItemsFromDifferentEventsException
 import com.reynanfc.ticketrush.order.domain.exception.LotNotOnSaleException
 import com.reynanfc.ticketrush.order.domain.exception.OrderNotFoundException
@@ -18,6 +19,7 @@ import com.reynanfc.ticketrush.order.domain.state.OrderEvent
 import com.reynanfc.ticketrush.order.domain.state.Paid
 import com.reynanfc.ticketrush.order.fixtures.CreateOrderFixtures.aCreateOrderCommand
 import com.reynanfc.ticketrush.order.fixtures.OrderFixtures.EVENT_ID
+import com.reynanfc.ticketrush.order.fixtures.OrderFixtures.IDEMPOTENCY_KEY
 import com.reynanfc.ticketrush.order.fixtures.OrderFixtures.LOT_ID
 import com.reynanfc.ticketrush.order.fixtures.OrderFixtures.OTHER_EVENT_ID
 import com.reynanfc.ticketrush.order.fixtures.OrderFixtures.SECTOR_ID
@@ -50,6 +52,10 @@ import kotlin.test.Test
  * Status rule (see OrderExceptionHandler): 404 the order does not exist; 422 the request breaks a rule of the order
  * or points to lots that cannot be bought; 409 it clashes with the order's state or with another request;
  * 503 + Retry-After the stock lock timed out.
+ *
+ * POST /orders sends the Idempotency-Key header by default ([IDEMPOTENCY_KEY]); the tests about the header itself
+ * (#39) send none, an empty one or one that is not a UUID. What a repeated key does is the use case's job, tested in
+ * `CreateOrderServiceTest` and `OrderConcurrencyTest`.
  */
 @WebMvcTest(OrderController::class)
 class OrderControllerTest {
@@ -66,10 +72,15 @@ class OrderControllerTest {
     @MockitoBean private lateinit var payOrderUseCase: PayOrderUseCase
     @MockitoBean private lateinit var cancelOrderUseCase: CancelOrderUseCase
 
-    private fun postOrder(body: Any) = mockMvc.post("/orders") {
+    /** [idempotencyKey] null sends no header at all. */
+    private fun postOrder(body: Any, idempotencyKey: String? = IDEMPOTENCY_KEY.toString()) = mockMvc.post("/orders") {
         contentType = MediaType.APPLICATION_JSON
         content = jsonMapper.writeValueAsString(body)
+        idempotencyKey?.let { header(OrderController.IDEMPOTENCY_KEY_HEADER, it) }
     }
+
+    /** The command the default request becomes: the default body plus the default header. */
+    private fun theCommand() = aCreateOrderCommand(idempotencyKey = IDEMPOTENCY_KEY)
 
     @Nested
     inner class CreateOrder {
@@ -77,7 +88,7 @@ class OrderControllerTest {
         @Test
         fun `should return 201 with the Location header and the order awaiting payment`() {
             val order = anOrderAwaitingPayment()
-            given(createOrderUseCase.create(aCreateOrderCommand())).willReturn(order)
+            given(createOrderUseCase.create(theCommand())).willReturn(order)
 
             postOrder(aCreateOrderRequest()).andExpect {
                 status { isCreated() }
@@ -100,7 +111,7 @@ class OrderControllerTest {
         @Test
         fun `should return 201 with a rejected order when there are not enough tickets`() {
             val order = anOrder().apply { apply(OrderEvent.StockRejected) }
-            given(createOrderUseCase.create(aCreateOrderCommand())).willReturn(order)
+            given(createOrderUseCase.create(theCommand())).willReturn(order)
 
             postOrder(aCreateOrderRequest()).andExpect {
                 status { isCreated() }
@@ -140,7 +151,7 @@ class OrderControllerTest {
 
         @Test
         fun `should return 422 when there are more than 4 tickets`() {
-            given(createOrderUseCase.create(aCreateOrderCommand())).willThrow(TooManyTicketsException(5, 4))
+            given(createOrderUseCase.create(theCommand())).willThrow(TooManyTicketsException(5, 4))
 
             postOrder(aCreateOrderRequest()).andExpect {
                 status { isUnprocessableContent() }
@@ -150,7 +161,7 @@ class OrderControllerTest {
 
         @Test
         fun `should return 422 when the items are from different events`() {
-            given(createOrderUseCase.create(aCreateOrderCommand()))
+            given(createOrderUseCase.create(theCommand()))
                 .willThrow(ItemsFromDifferentEventsException(setOf(EVENT_ID, OTHER_EVENT_ID)))
 
             postOrder(aCreateOrderRequest()).andExpect { status { isUnprocessableContent() } }
@@ -158,21 +169,21 @@ class OrderControllerTest {
 
         @Test
         fun `should return 422 when a sector appears twice`() {
-            given(createOrderUseCase.create(aCreateOrderCommand())).willThrow(DuplicateSectorException(SECTOR_ID))
+            given(createOrderUseCase.create(theCommand())).willThrow(DuplicateSectorException(SECTOR_ID))
 
             postOrder(aCreateOrderRequest()).andExpect { status { isUnprocessableContent() } }
         }
 
         @Test
         fun `should return 422 when a lot does not exist`() {
-            given(createOrderUseCase.create(aCreateOrderCommand())).willThrow(UnknownLotsException(setOf(LOT_ID)))
+            given(createOrderUseCase.create(theCommand())).willThrow(UnknownLotsException(setOf(LOT_ID)))
 
             postOrder(aCreateOrderRequest()).andExpect { status { isUnprocessableContent() } }
         }
 
         @Test
         fun `should return 422 when a lot is not on sale`() {
-            given(createOrderUseCase.create(aCreateOrderCommand())).willThrow(LotNotOnSaleException(LOT_ID))
+            given(createOrderUseCase.create(theCommand())).willThrow(LotNotOnSaleException(LOT_ID))
 
             postOrder(aCreateOrderRequest()).andExpect {
                 status { isUnprocessableContent() }
@@ -181,8 +192,48 @@ class OrderControllerTest {
         }
 
         @Test
+        fun `should return 422 when the Idempotency-Key was used for other items`() {
+            val orderId = UUID.randomUUID()
+            given(createOrderUseCase.create(theCommand()))
+                .willThrow(IdempotencyKeyReusedException(IDEMPOTENCY_KEY, orderId))
+
+            postOrder(aCreateOrderRequest()).andExpect {
+                status { isUnprocessableContent() }
+                jsonPath("$.message") {
+                    value("Idempotency-Key $IDEMPOTENCY_KEY was already used by order $orderId with different items")
+                }
+            }
+        }
+
+        @Test
+        fun `should return 400 when the Idempotency-Key is missing`() {
+            postOrder(aCreateOrderRequest(), idempotencyKey = null).andExpect { status { isBadRequest() } }
+
+            verifyNoInteractions(createOrderUseCase)
+        }
+
+        /** Spring turns a blank header into null, and a required header that converts to null counts as missing. */
+        @Test
+        fun `should return 400 when the Idempotency-Key is blank`() {
+            postOrder(aCreateOrderRequest(), idempotencyKey = "  ").andExpect { status { isBadRequest() } }
+
+            verifyNoInteractions(createOrderUseCase)
+        }
+
+        @Test
+        fun `should return 400 when the Idempotency-Key is not a UUID`() {
+            postOrder(aCreateOrderRequest(), idempotencyKey = "not-a-uuid").andExpect {
+                status { isBadRequest() }
+                jsonPath("$.fieldErrors[0].field") { value(OrderController.IDEMPOTENCY_KEY_HEADER) }
+                jsonPath("$.fieldErrors[0].message") { value("must be a valid UUID") }
+            }
+
+            verifyNoInteractions(createOrderUseCase)
+        }
+
+        @Test
         fun `should return 503 with Retry-After when the stock lock times out`() {
-            given(createOrderUseCase.create(aCreateOrderCommand())).willThrow(CannotAcquireLockException("lock timeout"))
+            given(createOrderUseCase.create(theCommand())).willThrow(CannotAcquireLockException("lock timeout"))
 
             postOrder(aCreateOrderRequest()).andExpect {
                 status { isServiceUnavailable() }

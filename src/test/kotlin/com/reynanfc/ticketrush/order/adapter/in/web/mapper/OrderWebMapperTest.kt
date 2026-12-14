@@ -10,6 +10,7 @@ import com.reynanfc.ticketrush.order.domain.state.Rejected
 import com.reynanfc.ticketrush.order.fixtures.CreateOrderFixtures.aCreateOrderCommand
 import com.reynanfc.ticketrush.order.fixtures.CreateOrderFixtures.anItem
 import com.reynanfc.ticketrush.order.fixtures.OrderFixtures.EVENT_ID
+import com.reynanfc.ticketrush.order.fixtures.OrderFixtures.IDEMPOTENCY_KEY
 import com.reynanfc.ticketrush.order.fixtures.OrderFixtures.LOT_ID
 import com.reynanfc.ticketrush.order.fixtures.OrderFixtures.OTHER_LOT_ID
 import com.reynanfc.ticketrush.order.fixtures.OrderFixtures.SECTOR_ID
@@ -26,15 +27,18 @@ import kotlin.test.assertEquals
 class OrderWebMapperTest {
 
     @Test
-    fun `should turn the request into the command`() {
+    fun `should turn the request and the Idempotency-Key into the command`() {
         val request = aCreateOrderRequest(
             items = listOf(anOrderItemRequest(lotId = LOT_ID, quantity = 2), anOrderItemRequest(lotId = OTHER_LOT_ID, quantity = 1)),
         )
 
-        val command = OrderWebMapper.toCommand(request)
+        val command = OrderWebMapper.toCommand(request, IDEMPOTENCY_KEY)
 
         assertEquals(
-            aCreateOrderCommand(items = listOf(anItem(lotId = LOT_ID, quantity = 2), anItem(lotId = OTHER_LOT_ID, quantity = 1))),
+            aCreateOrderCommand(
+                items = listOf(anItem(lotId = LOT_ID, quantity = 2), anItem(lotId = OTHER_LOT_ID, quantity = 1)),
+                idempotencyKey = IDEMPOTENCY_KEY,
+            ),
             command,
         )
     }

@@ -26,6 +26,9 @@ class OrderEntity(
     @Id
     var id: UUID,
 
+    @Column(name = "idempotency_key", nullable = false)
+    var idempotencyKey: UUID,
+
     @Column(name = "user_id", nullable = false)
     var userId: UUID,
 

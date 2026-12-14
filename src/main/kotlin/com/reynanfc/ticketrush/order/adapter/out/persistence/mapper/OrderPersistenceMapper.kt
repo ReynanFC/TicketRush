@@ -21,6 +21,7 @@ object OrderPersistenceMapper {
 
     fun toEntity(order: Order) = OrderEntity(
         id = order.id,
+        idempotencyKey = order.idempotencyKey,
         userId = order.userId,
         eventId = order.eventId,
         status = toColumn(order.state),
@@ -30,6 +31,7 @@ object OrderPersistenceMapper {
 
     fun toDomain(entity: OrderEntity) = Order.restore(
         id = entity.id,
+        idempotencyKey = entity.idempotencyKey,
         userId = entity.userId,
         eventId = entity.eventId,
         items = entity.items.map(::toDomain),
