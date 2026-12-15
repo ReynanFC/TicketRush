@@ -166,4 +166,32 @@ class JpaEventRepositoryTest {
 
         assertEquals(3, assertNotNull(repository.findById(event.id)).sectors.size)
     }
+
+    /** The query joins events, sectors and lots: each event once, with all its sectors and lots loaded. */
+    @Test
+    fun `should find the events that own the given lots`() {
+        val pista = aLot(name = "Pista 1º lote")
+        val camarote = aLot(name = "Camarote 1º lote")
+        val festival = anEvent(name = "Festival").apply {
+            addSector(aSector(name = "Pista", lots = listOf(pista)))
+            addSector(aSector(name = "Camarote", lots = listOf(camarote)))
+        }
+        val otherLot = aLot()
+        val other = anEvent(name = "Outro show").apply { addSector(aSector(name = "Pista", lots = listOf(otherLot))) }
+        repository.save(festival)
+        repository.save(other)
+
+        val found = repository.findByLotIds(setOf(pista.id, camarote.id))
+
+        assertEquals(listOf(festival.id), found.map { it.id })
+        assertEquals(setOf("Pista", "Camarote"), found.single().sectors.map { it.name }.toSet())
+    }
+
+    @Test
+    fun `should find no events for unknown or no lots`() {
+        repository.save(anEvent().apply { addSector(aSector(name = "Pista", lots = listOf(aLot()))) })
+
+        assertEquals(emptyList(), repository.findByLotIds(setOf(UUID.randomUUID())))
+        assertEquals(emptyList(), repository.findByLotIds(emptySet()))
+    }
 }

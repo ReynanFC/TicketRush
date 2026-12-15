@@ -36,4 +36,11 @@ class JpaEventRepository(
         return springDataRepository.findByIdOrNull(id)
             ?.let(EventPersistenceMapper::toDomain)
     }
+
+    /** Maps inside the transaction: sectors and lots are lazy, and open-in-view is off. */
+    @Transactional(readOnly = true)
+    override fun findByLotIds(lotIds: Set<UUID>): List<Event> {
+        if (lotIds.isEmpty()) return emptyList()
+        return springDataRepository.findAllByLotIds(lotIds).map(EventPersistenceMapper::toDomain)
+    }
 }

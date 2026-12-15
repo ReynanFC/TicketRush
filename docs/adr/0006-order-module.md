@@ -58,8 +58,9 @@ só o `@Scheduled` é trocado pela fila; o order não muda.
 ### 4. Comunicação entre módulos
 
 - O order só importa os pacotes `api` dos outros módulos (regra do [ADR 0003](0003-inventory-module.md)).
-- **catalog/api** ganha uma consulta: os dados de cada lote para a compra (evento, status do evento, setor, preço,
-  janela de venda). O preço é **copiado** para o `OrderItem`: se o organizador mudar algo depois, o pedido mantém o que
+- **catalog/api** ganha uma consulta: os dados de cada lote para a compra (evento, setor, preço e se está à venda).
+  "À venda" é decidido pelo próprio catalog no momento da consulta (`Event.isPublished` e `Lot.isOnSaleAt`), para
+  a regra não se repetir no order (#34). A versão anterior expunha o status e a janela de venda. O preço é **copiado** para o `OrderItem`: se o organizador mudar algo depois, o pedido mantém o que
   foi vendido.
 - **inventory/api** ganha uma fachada: reservar, confirmar e liberar as reservas de um pedido. As chamadas são em
   processo e entram na transação do order: criar o pedido e reservar é tudo ou nada.

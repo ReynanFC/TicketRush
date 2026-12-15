@@ -24,6 +24,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class EventTest {
@@ -302,6 +303,25 @@ class EventTest {
             runCatching { event.publish() }
 
             assertEquals(EventStatus.DRAFT, event.status)
+        }
+    }
+
+    @Nested
+    inner class IsPublished {
+
+        @Test
+        fun `should not be published while in draft`() {
+            assertFalse(anEvent().isPublished())
+        }
+
+        @Test
+        fun `should be published after publish`() {
+            val event = anEvent().apply {
+                addSector(aSector(lots = listOf(aLot())))
+                publish()
+            }
+
+            assertTrue(event.isPublished())
         }
     }
 }

@@ -18,3 +18,11 @@ spring:
       ddl-auto: validate
     show-sql: false
     open-in-view: false
+
+ticketrush:
+  inventory:
+    # Reservation expiration sweep (#36, ADR 0006). enabled=false turns the scheduler off (tests run sweeps by hand).
+    expiration:
+      enabled: true
+      sweep-delay: PT30S
+      batch-size: 100

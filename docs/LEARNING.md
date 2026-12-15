@@ -164,3 +164,24 @@ Sessão de 2026-11-30:
 - **`mostSpecificCause`:** desce a cadeia de `cause` até a exceção original (a do driver), útil para o log sem mandar o SQL ao cliente.
 - **Mockito + Kotlin:** `any()` devolve `null` e quebra em parâmetro não nulo; passar o command esperado (data class com `equals`).
 - **Monólito modular:** o monólito vai até o passo 5; no 6, separar vira quase só mover código, porque as fronteiras (portas, `catalog.api`, eventos) já existem.
+
+# Passo 4 — Pedido
+
+### Decisões tomadas
+
+- **Idempotency-Key no `POST /orders`** (#39): o cliente gera um UUID por intenção de compra e reenvia o mesmo em todo retry (duplo clique, timeout). Mesma chave + mesmos itens devolve o order já criado, **no estado atual** (pode estar PAID, EXPIRED ou REJECTED), sem reservar nem salvar de novo. Mesma chave + outros itens → 422 (`IdempotencyKeyReusedException`): é bug do cliente, e devolver o order antigo esconderia isso.
+- **Escopo `(user_id, idempotency_key)`**, não só a chave: a chave vem do cliente, então dois usuários com a mesma chave nunca recebem o order um do outro.
+- **`find` + `UNIQUE` (V6)**: o `find` é o caminho rápido do retry comum; a constraint é o árbitro da corrida. Quem perde recebe `DuplicateIdempotencyKeyException` (traduzida no adapter a partir do nome da constraint, para o core não ver Spring), faz rollback junto com a própria reserva e responde com o order do gêmeo.
+- **Header, não body**: a chave é sobre a entrega, não sobre a compra (como o `Authorization`). Padrão do draft da IETF e da Stripe; um filtro ou gateway trata qualquer endpoint igual. O core só vê `idempotencyKey: UUID` no command.
+- **Replay responde 201**, igual à primeira resposta: para o cliente, um retry é indistinguível da primeira tentativa.
+- **Header inválido → 400** sem código novo: ausente ou em branco vira `MissingRequestHeaderException` (Spring); não-UUID vira `MethodArgumentTypeMismatchException` (`GlobalExceptionHandler`). `UUID.fromString` aceita formas curtas (`1-1-1-1-1`); aceito por ora.
+- **Fixtures com chave aleatória por padrão**: cada chamada é uma compra nova. Uma chave fixa faria os testes que criam vários orders do mesmo usuário virarem replay sem ninguém perceber.
+
+## Conceitos vistos nesta etapa
+
+Sessão de 2026-12-14:
+- **Idempotência:** fazer a operação 1 ou N vezes dá o mesmo resultado. `GET`, `PUT` e `DELETE` são por natureza; `POST` não, e a Idempotency-Key dá essa garantia a ele. O cliente não sabe se o pedido não chegou ou se só a resposta se perdeu, então retry é o certo, e o servidor tem que reconhecer "o mesmo pedido".
+- **Check-then-act de novo** (como no passo 3): dois requests simultâneos passam pelo `find` sem achar nada. Só o banco decide (constraint), e o código trata o perdedor.
+- **`AFTER_COMMIT` + `REQUIRES_NEW`:** o listener roda no `afterCommit()` da transação anterior, que já fez commit mas ainda está ligada à thread. Com `REQUIRED`, o `save` entraria nela e nunca seria gravado, sem erro nenhum. `REQUIRES_NEW` abre uma transação de verdade. Alternativa: `@Async` (outra thread, sem transação ligada).
+- **Hexagonal na prática:** "header" só existe no adapter web. Quando um consumer de fila criar orders (passo 5), ele usa o mesmo use case com a chave que vier na mensagem.
+- **Próximo uso:** RabbitMQ entrega *pelo menos uma vez*, então os consumers também vão precisar reconhecer "a mesma mensagem".

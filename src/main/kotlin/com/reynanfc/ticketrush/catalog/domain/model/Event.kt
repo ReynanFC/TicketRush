@@ -100,6 +100,9 @@ class Event(
         status = EventStatus.PUBLISHED
     }
 
+    /** True when the event is on sale: its lots can be bought (inside each lot's own sales window). */
+    fun isPublished(): Boolean = status == EventStatus.PUBLISHED
+
     /**
      * Adds a lot to one of the event's sectors. Lots go through the aggregate root,
      * so the DRAFT rule applies to them too.
