@@ -40,3 +40,5 @@ out/
 .kotlin
 
 .env
+### k6 ###
+load-tests/*.html
