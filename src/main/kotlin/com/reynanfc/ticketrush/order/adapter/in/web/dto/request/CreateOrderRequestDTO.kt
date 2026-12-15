@@ -16,6 +16,5 @@ data class CreateOrderRequestDTO(
 
     @field:Schema(description = "One item per lot, all from the same event, each sector once, at most 4 tickets in total.", requiredMode = Schema.RequiredMode.REQUIRED)
     @field:NotEmpty
-    @field:Valid
-    val items: List<OrderItemRequestDTO>,
+    val items: List<@Valid OrderItemRequestDTO>,
 )
