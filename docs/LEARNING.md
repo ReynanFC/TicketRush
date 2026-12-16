@@ -185,3 +185,26 @@ Sessão de 2026-12-14:
 - **`AFTER_COMMIT` + `REQUIRES_NEW`:** o listener roda no `afterCommit()` da transação anterior, que já fez commit mas ainda está ligada à thread. Com `REQUIRED`, o `save` entraria nela e nunca seria gravado, sem erro nenhum. `REQUIRES_NEW` abre uma transação de verdade. Alternativa: `@Async` (outra thread, sem transação ligada).
 - **Hexagonal na prática:** "header" só existe no adapter web. Quando um consumer de fila criar orders (passo 5), ele usa o mesmo use case com a chave que vier na mensagem.
 - **Próximo uso:** RabbitMQ entrega *pelo menos uma vez*, então os consumers também vão precisar reconhecer "a mesma mensagem".
+
+# Passo 5 — Eventos e mensageria
+
+### Decisões tomadas
+
+- **Outbox feito à mão, com Spring AMQP** (ADR 0007, #63): o valor principal do Spring Modulith (fronteiras e eventos entre módulos no mesmo processo) some na extração do passo 6. O que sobra dele (registry + `@Externalized`) reenvia só no restart por padrão. O outbox à mão funciona igual antes e depois da extração, e é o que o MODELAGEM.md (seção 6.4) já desenhava.
+- **Baseline de carga antes de mudar a arquitetura** (#54): `load-tests/`, resultados em `load-tests/RESULTS.md`. O mesmo script mede os passos 5 e 6.
+- **Docker Engine nativo**, não o Docker Desktop: no Desktop os containers rodam numa VM, e `--network host` não alcança a máquina.
+
+## Conceitos vistos nesta etapa
+
+Sessão de 2026-12-14 (k6):
+- **Teste de carga × teste de concorrência:** o `OrderConcurrencyTest` responde "está correto?", dentro do processo. O k6 responde "como se comporta?" (latência, throughput, erros, gargalo), contra a aplicação rodando de verdade.
+- **Tipos:** smoke (o script funciona?), load, **spike** (a abertura das vendas), stress, soak, breakpoint (onde quebra).
+- **Anatomia do script:** `options` (como a carga chega), `setup()` (uma vez antes, como um `@BeforeAll`; o retorno chega em cada iteração), `default function` (o que cada VU faz), `teardown()` (uma vez depois).
+- **`check` × `threshold`:** o check só contabiliza; o threshold reprova o teste. **`http_req_failed`** é a regra do k6 (fora de 200–399 = falha), por isso o `expectedStatuses(201, 503)`.
+- **Tags** separam a compra das requisições do `setup()`; **`Counter`** conta a distribuição dos resultados.
+- **Média engana:** olhar a mediana e o p95/p99, a cauda é onde o usuário reclama.
+- **Modelo fechado × aberto:** um VU dispara a próxima requisição quando a anterior termina, então se o sistema fica lento a carga cai sozinha. No modelo aberto (`constant-arrival-rate`) os compradores continuam chegando.
+- **Hot row:** todo mundo no mesmo `lot_stock`, o `FOR UPDATE` serializa. **Latência ≈ posição na fila × tempo de cada compra.** Mais instâncias da aplicação não ajudam; o que ajuda é encurtar o tempo com o lock (recusar rápido quem já esgotou, `UPDATE` condicional), dividir a linha (estoque particionado, Redis) ou mudar o que o usuário espera (202 + fila + SSE, fila virtual).
+- **Pool × lock:** com 10 conexões, no máximo 10 transações esperam o lock; a fila de verdade é a do Hikari. Por isso o timeout de 3 s do lock não disparou.
+- **Medir fora do IDE:** o IntelliJ roda com `-XX:TieredStopAtLevel=1` (sem o JIT otimizador): p95 ~25–35 % pior. JVM fria também: aquecer antes de medir.
+- **`List<@Valid Item>`** (type annotation) só chega ao bytecode com `-Xemit-jvm-type-annotations`; sem ela, a validação em cascata para em silêncio (#64).
