@@ -19,6 +19,19 @@ spring:
     show-sql: false
     open-in-view: false
 
+  # Step 5 (ADR 0007). Only the OutboxRelay publishes. Spring AMQP sends messages as persistent by default.
+  rabbitmq:
+    host: ${RABBITMQ_HOST:localhost}
+    port: ${RABBITMQ_PORT:5672}
+    username: ${RABBITMQ_USER}
+    password: ${RABBITMQ_PASSWORD}
+    # The broker acks each message (publisher confirm), matched to it by a CorrelationData.
+    publisher-confirm-type: correlated
+    # An unroutable message comes back instead of being dropped (mandatory + returns).
+    publisher-returns: true
+    template:
+      mandatory: true
+
 ticketrush:
   inventory:
     # Reservation expiration sweep (#36, ADR 0006). enabled=false turns the scheduler off (tests run sweeps by hand).
@@ -26,3 +39,15 @@ ticketrush:
       enabled: true
       sweep-delay: PT30S
       batch-size: 100
+
+  outbox:
+    # OutboxRelay (#58, ADR 0007). enabled=false turns the relay and the cleanup off (tests run them by hand).
+    relay:
+      enabled: true
+      delay: PT0.5S
+      batch-size: 100
+      # A message the broker does not confirm this many times becomes FAILED and stops being retried.
+      max-attempts: 10
+      confirm-timeout: PT5S
+    # SENT rows older than this are deleted once a day.
+    retention: P7D
