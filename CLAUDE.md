@@ -30,6 +30,7 @@ Kotlin on the backend, Gradle, hexagonal architecture (he doesn't understand it 
 3. Reservation (done): stock and a concurrency test (never sell more than the stock).
 4. Order (done): order as a state machine, with a 10-minute expiration.
 5. **Events** (current): Spring events → outbox → RabbitMQ, still inside the monolith. The outbox is built by hand with Spring AMQP, not Spring Modulith (its value disappears after the extraction). Start with a k6 baseline (#54).
+5.5. Storefront, identity and roles: public read endpoints (`GET /events`), an `identity` module with JWT, roles (buyer, organizer) through `@PreAuthorize` meta-annotations, ownership checks and "my orders". The user comes from the token, not from the request body. Becomes the `identity-service` in step 6.
 6. Extract the microservices following MODELAGEM.md.
 7. Rateio in another repository, then swap the fake gateway for the `RateioClient`.
 
