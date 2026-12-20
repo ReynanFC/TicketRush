@@ -43,7 +43,6 @@ class RabbitMessagePublisher(
             .toSet()
     }
 
-
     /**
      * True only if the broker acked the message within [confirmTimeout] and did not return it.
      *
